@@ -23,6 +23,7 @@
 import SwiftUI
 import MapKit
 import CoreLocation
+import Combine
 import SonexShared
 
 // MARK: - Location Model
@@ -309,6 +310,35 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
         }
     }
     
+    // MARK: - Expiration Filtering
+    
+    /// Returns true when a post should be hidden because it has expired.
+    /// Permanent post types (record stores, bars, etc.) are never considered expired.
+    func isExpired(_ post: DiscoverPost) -> Bool {
+        // These types are permanent fixtures and don't expire.
+        switch post.type {
+        case .recordStore, .dancingBar, .listeningBar:
+            return false
+        default:
+            break
+        }
+        
+        guard let expiresAtString = post.expiresAt,
+              let expirationDate = ISO8601DateFormatter().date(from: expiresAtString) else {
+            // No expiry string — treat as still active.
+            return false
+        }
+        
+        return expirationDate <= Date()
+    }
+    
+    /// Posts that are active, not expired, and match the current type filter.
+    var filteredDiscoverPosts: [DiscoverPost] {
+        discoverPosts.filter { post in
+            !isExpired(post) && selectedPostTypes.contains(post.type)
+        }
+    }
+    
     private func reverseGeocode(location: SonexLocation) async -> String? {
         let clLocation = CLLocation(latitude: location.latitude, longitude: location.longitude)
         
@@ -499,14 +529,7 @@ struct DiscoverPostDetailView: View {
         }
         .sheet(isPresented: $showingCrateView) {
             if let crate = linkedCrate {
-                var crateInstance = Crate(
-                    owner_id: crate.ownerId,
-                    name: crate.name,
-                    sortOrder: crate.sortOrder,
-                    createdAt: crate.createdAt ?? ISO8601DateFormatter().string(from: Date()),
-                    for_sale: crate.forSale
-                )
-                PublicCrateView(crate: crateInstance)
+                PublicCrateView(crate: makeCrate(from: crate))
             }
         }
         .sheet(isPresented: $showingRecordView) {
@@ -897,6 +920,20 @@ struct DiscoverPostDetailView: View {
                 )
             }
         }
+    }
+    
+    private func makeCrate(from crateWithCount: CrateWithCount) -> Crate {
+        var crate = Crate(
+            owner_id: crateWithCount.ownerId,
+            name: crateWithCount.name,
+            sortOrder: crateWithCount.sortOrder,
+            createdAt: crateWithCount.createdAt ?? ISO8601DateFormatter().string(from: Date()),
+            for_sale: crateWithCount.forSale
+        )
+        // Assign the real ID so fetchVinylEntries queries the correct crate
+        // instead of the fresh UUID() produced by the memberwise initializer.
+        crate.id = crateWithCount.id
+        return crate
     }
     
     private func getCrateIdFromMetadata() -> String? {
@@ -1327,9 +1364,16 @@ struct PublicCrateView: View {
     let crate: Crate
     @State private var vinylEntries: [VinylEntry] = []
     @State private var isLoading = true
+    @State private var currentUserId: String?
     @State private var dbManager = SonexDBManager.shared
     @Environment(\.dismiss) private var dismiss
-    
+
+    /// True when the signed-in user owns this crate — used to suppress the offer button.
+    private var isOwner: Bool {
+        guard let currentUserId else { return false }
+        return crate.owner_id == currentUserId
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -1365,7 +1409,7 @@ struct PublicCrateView: View {
                         GridItem(.flexible(), spacing: 16)
                     ], spacing: 16) {
                         ForEach(vinylEntries, id: \.id) { vinyl in
-                            PublicVinylCard(vinyl: vinyl)
+                            PublicVinylCard(vinyl: vinyl, isOwner: isOwner)
                         }
                     }
                     .padding()
@@ -1383,86 +1427,136 @@ struct PublicCrateView: View {
             }
         }
         .task {
-            await loadVinylEntries()
+            await loadData()
         }
     }
-    
-    private func loadVinylEntries() async {
+
+    private func loadData() async {
+        async let entriesTask = dbManager.fetchVinylEntries(inCrate: crate.id)
+        async let userIdTask = dbManager.getCurrentSonexUserId()
+
         do {
-            let entries = try await dbManager.fetchVinylEntries(inCrate: crate.id)
-            await MainActor.run {
-                self.vinylEntries = entries
-                self.isLoading = false
-            }
+            let (entries, userId) = try await (entriesTask, userIdTask)
+            self.vinylEntries = entries
+            self.currentUserId = userId
         } catch {
-            print("Failed to load vinyl entries: \(error)")
-            await MainActor.run {
-                self.isLoading = false
-            }
+            print("Failed to load crate data: \(error)")
         }
+        self.isLoading = false
     }
 }
 
 // MARK: - Public Vinyl Card
 struct PublicVinylCard: View {
     let vinyl: VinylEntry
-    
+    /// When true the viewer owns the crate, so the offer/message button is hidden.
+    var isOwner: Bool = false
+    @State private var showingMakeOffer = false
+
+    private var formattedPrice: String? {
+        guard vinyl.forSale, let price = vinyl.askingPrice, price > 0 else { return nil }
+        return String(format: "$%.0f", price)
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Cover Art
-            AsyncImage(url: URL(string: vinyl.coverArtUrl ?? "")) { phase in
-                switch phase {
-                case .success(let image):
-                    image
-                        .resizable()
-                        .aspectRatio(1, contentMode: .fill)
-                case .failure(_):
-                    Rectangle()
-                        .fill(Color(.systemGray5))
-                        .aspectRatio(1, contentMode: .fit)
-                        .overlay(
-                            Image(systemName: "music.note")
-                                .font(.title)
-                                .foregroundColor(.secondary)
-                        )
-                case .empty:
-                    Rectangle()
-                        .fill(Color(.systemGray5))
-                        .aspectRatio(1, contentMode: .fit)
-                        .overlay(
-                            ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle())
-                                .scaleEffect(0.8)
-                        )
-                @unknown default:
-                    Rectangle()
-                        .fill(Color(.systemGray5))
-                        .aspectRatio(1, contentMode: .fit)
-                        .overlay(
-                            Image(systemName: "music.note")
-                                .font(.title)
-                                .foregroundColor(.secondary)
-                        )
+        VStack(alignment: .leading, spacing: 0) {
+            // Cover Art — tapping navigates to AlbumDetailsView
+            NavigationLink(destination: AlbumDetailsView(vinyl: vinyl)) {
+                coverArtImage
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
+                    .overlay(alignment: .topTrailing) {
+                        if let price = formattedPrice {
+                            Text(price)
+                                .font(.caption2)
+                                .fontWeight(.bold)
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(.green, in: RoundedRectangle(cornerRadius: 4))
+                                .padding(6)
+                        }
+                    }
+            }
+            .buttonStyle(.plain)
+
+            // Title, artist, and optional action button
+            VStack(alignment: .leading, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(vinyl.title)
+                        .font(.caption)
+                        .fontWeight(.medium)
+                        .lineLimit(2)
+
+                    Text(vinyl.artist)
+                        .font(.caption2)
+                        .foregroundColor(.secondary)
+                        .lineLimit(1)
+                }
+
+                // "Message Seller" button — only for records listed for sale that the viewer doesn't own
+                if vinyl.forSale && !isOwner {
+                    Button {
+                        showingMakeOffer = true
+                    } label: {
+                        Label("Message Seller", systemImage: "message")
+                            .font(.caption2)
+                            .fontWeight(.medium)
+                            .foregroundColor(.white)
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .background(.blue, in: RoundedRectangle(cornerRadius: 6))
+                    }
+                    .buttonStyle(.plain)
                 }
             }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-            
-            // Title and Artist
-            VStack(alignment: .leading, spacing: 2) {
-                Text(vinyl.title)
-                    .font(.caption)
-                    .fontWeight(.medium)
-                    .lineLimit(2)
-                
-                Text(vinyl.artist)
-                    .font(.caption2)
-                    .foregroundColor(.secondary)
-                    .lineLimit(1)
-            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding()
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .clipShape(RoundedRectangle(cornerRadius: 12))
+        .sheet(isPresented: $showingMakeOffer) {
+            MakeOfferView(targetRecord: vinyl)
+        }
+    }
+
+    @ViewBuilder
+    private var coverArtImage: some View {
+        AsyncImage(url: URL(string: vinyl.coverArtUrl ?? "")) { phase in
+            switch phase {
+            case .success(let image):
+                image
+                    .resizable()
+                    .aspectRatio(1, contentMode: .fill)
+            case .failure(_):
+                Rectangle()
+                    .fill(Color(.systemGray5))
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay(
+                        Image(systemName: "music.note")
+                            .font(.title)
+                            .foregroundColor(.secondary)
+                    )
+            case .empty:
+                Rectangle()
+                    .fill(Color(.systemGray5))
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay(
+                        ProgressView()
+                            .progressViewStyle(CircularProgressViewStyle())
+                            .scaleEffect(0.8)
+                    )
+            @unknown default:
+                Rectangle()
+                    .fill(Color(.systemGray5))
+                    .aspectRatio(1, contentMode: .fit)
+                    .overlay(
+                        Image(systemName: "music.note")
+                            .font(.title)
+                            .foregroundColor(.secondary)
+                    )
+            }
+        }
     }
 }
 // MARK: - Create Discover Post View
@@ -2273,7 +2367,12 @@ struct DiscoverTabView: View {
                 }
             }
             .onChange(of: viewModel.discoverPosts) { _, newPosts in
-                print("🗺️ [DiscoverTabView] Discover posts changed in view: \(newPosts.count) posts")
+                print("🗺️ [DiscoverTabView] Discover posts changed in view: \(newPosts.count) total, \(viewModel.filteredDiscoverPosts.count) after filtering")
+            }
+            // Re-evaluate expired pins every 60 seconds while the view is on screen.
+            .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
+                // Triggering a server refresh also prunes server-side expired posts.
+                Task { await viewModel.refreshDiscoverPosts() }
             }
             .sheet(isPresented: $showingNewPost) {
                 CreateDiscoverPostView(viewModel: viewModel)
@@ -2379,8 +2478,8 @@ struct DiscoverTabView: View {
                 }
             }
             
-            // Discover posts markers
-            ForEach(viewModel.discoverPosts) { post in
+            // Discover posts markers — already filtered for type and expiration
+            ForEach(viewModel.filteredDiscoverPosts) { post in
                 if let latitude = post.latitude, let longitude = post.longitude {
                     Annotation(
                         post.title ?? post.type.displayName,
@@ -2461,39 +2560,38 @@ struct PostTypeFilterSheet: View {
     
     var body: some View {
         NavigationStack {
-            if !isSignatureUser {
-                // Upgrade prompt for free users
-                VStack(spacing: 24) {
-                    Image(systemName: "crown.fill")
-                        .font(.system(size: 48))
-                        .foregroundColor(.sonexAmber)
-                    
-                    Text("Premium Feature")
-                        .font(.title2)
-                        .fontWeight(.bold)
-                    
-                    Text("Post type filtering is available for Sonex Signature members. Upgrade to filter discover posts by event type and see more posts in your area.")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                        .multilineTextAlignment(.center)
-                        .padding(.horizontal)
-                    
-                    Button("Upgrade to Signature") {
-                        // Handle upgrade flow
-                        dismiss()
+            Group {
+                if !isSignatureUser {
+                    // Upgrade prompt for free users
+                    VStack(spacing: 24) {
+                        Image(systemName: "crown.fill")
+                            .font(.system(size: 48))
+                            .foregroundColor(.sonexAmber)
+                        
+                        Text("Premium Feature")
+                            .font(.title2)
+                            .fontWeight(.bold)
+                        
+                        Text("Post type filtering is available for Sonex Signature members. Upgrade to filter discover posts by event type and see more posts in your area.")
+                            .font(.subheadline)
+                            .foregroundColor(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(.horizontal)
+                        
+                        Button("Upgrade to Signature") {
+                            dismiss()
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .tint(.sonexAmber)
+                        
+                        Spacer()
                     }
-                    .buttonStyle(.borderedProminent)
-                    .tint(.sonexAmber)
-                    
-                    Spacer()
-                }
-                .padding()
-            } else {
-                // Filter interface for signature users
-                Form {
-                    Section {
-                        ForEach(DiscoverPostType.allCases, id: \.self) { postType in
-                            HStack {
+                    .padding()
+                } else {
+                    // Filter interface for signature users
+                    Form {
+                        Section {
+                            ForEach(DiscoverPostType.allCases, id: \.self) { postType in
                                 Button {
                                     if workingSelection.contains(postType) {
                                         workingSelection.remove(postType)
@@ -2518,43 +2616,43 @@ struct PostTypeFilterSheet: View {
                                 }
                                 .buttonStyle(.plain)
                             }
-                        }
-                    } header: {
-                        Text("Post Types")
-                    } footer: {
-                        Text("Select the types of discover posts you want to see on the map.")
-                    }
-                    
-                    Section {
-                        Button("Select All") {
-                            workingSelection = Set(DiscoverPostType.allCases)
+                        } header: {
+                            Text("Post Types")
+                        } footer: {
+                            Text("Select the types of discover posts you want to see on the map.")
                         }
                         
-                        Button("Deselect All") {
-                            workingSelection.removeAll()
+                        Section {
+                            Button("Select All") {
+                                workingSelection = Set(DiscoverPostType.allCases)
+                            }
+                            
+                            Button("Deselect All") {
+                                workingSelection.removeAll()
+                            }
+                            .foregroundColor(.red)
                         }
-                        .foregroundColor(.red)
                     }
                 }
             }
-        }
-        .navigationTitle("Filter Posts")
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-            ToolbarItem(placement: .cancellationAction) {
-                Button("Cancel") {
-                    dismiss()
-                }
-            }
-            
-            if isSignatureUser {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Apply") {
-                        selectedTypes = workingSelection
-                        onApply(workingSelection)
+            .navigationTitle("Filter Posts")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") {
                         dismiss()
                     }
-                    .disabled(workingSelection.isEmpty)
+                }
+                
+                if isSignatureUser {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Apply") {
+                            selectedTypes = workingSelection
+                            onApply(workingSelection)
+                            dismiss()
+                        }
+                        .disabled(workingSelection.isEmpty)
+                    }
                 }
             }
         }

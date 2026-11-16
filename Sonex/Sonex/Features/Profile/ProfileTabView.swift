@@ -521,21 +521,7 @@ struct ProfileTabView: View {
     }
 }
 
-// MARK: - Field style modifier
 
-private extension View {
-    func sonexFieldStyle() -> some View {
-        self
-            .padding(14)
-            .background(Color.sonexSurface)
-            .foregroundStyle(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
-            }
-    }
-}
 
 // MARK: - User Stats View
 
@@ -1537,7 +1523,7 @@ struct FollowersOverlayView: View {
 struct ExchangesOverlayView: View {
     @Environment(\.dismiss) private var dismiss
     private let dbManager = SonexDBManager.shared
-    @State private var exchanges: [ExchangeSummary] = []
+    @State private var exchanges: [Exchange] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
     
@@ -1589,7 +1575,8 @@ struct ExchangesOverlayView: View {
                     List(exchanges) { exchange in
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text(exchange.otherUser.displayName ?? exchange.otherUser.username)
+                                // Counterparty ID placeholder — full hydration happens in ActiveExchangeView
+                                Text("Exchange \(exchange.id.prefix(8))…")
                                     .font(.headline)
                                     .foregroundStyle(.white)
                                 
@@ -1605,19 +1592,17 @@ struct ExchangesOverlayView: View {
                             }
                             
                             HStack {
-                                Text("\(exchange.recordCount) record\(exchange.recordCount == 1 ? "" : "s")")
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
-                                
-                                if let totalPrice = exchange.totalPrice {
-                                    Text("• $\(totalPrice, specifier: "%.2f")")
+                                if let amt = exchange.offerAmt, amt > 0 {
+                                    Text("+ $\(amt, specifier: "%.2f") cash")
                                         .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(Color.sonexAmber)
                                 }
                                 
-                                Text("• \(exchange.isSellerInExchange ? "Selling" : "Buying")")
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                if let updatedAt = exchange.updatedAt {
+                                    Text(updatedAt.prefix(10))
+                                        .font(.caption)
+                                        .foregroundStyle(.white.opacity(0.5))
+                                }
                             }
                         }
                         .padding(.vertical, 4)
@@ -1666,13 +1651,13 @@ struct ExchangesOverlayView: View {
     
     private func statusColor(_ status: ExchangeStatus) -> Color {
         switch status {
-        case .pending, .countered:
+        case .pending, .offer, .counter:
             return Color.orange
-        case .accepted:
+        case .accepted, .confirmed:
             return Color.green
-        case .completed:
+        case .swapped:
             return Color.sonexAmber
-        case .cancelled, .disputed:
+        case .rejected:
             return Color.red
         }
     }
@@ -1838,7 +1823,7 @@ struct EditProfileView: View {
                         Spacer()
                     }
                     .padding(.horizontal, 32)
-                    
+                                        
                     // Error Message
                     if let errorMessage {
                         Text(errorMessage)

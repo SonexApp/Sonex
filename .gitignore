@@ -15,5 +15,6 @@ DerivedData/
 # ⚠️  API Keys — never commit this file
 # Each developer adds their own copy locally
 Sonex/sonex.xcconfig
-.agends/
+.agents/
+.claude_bak/
 .claude/

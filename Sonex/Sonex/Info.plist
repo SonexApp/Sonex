@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSAppleMusicUsageDescription</key>
+	<string>Sonex uses Music kit to search publicly availible Artists and Albums for info to populate record entries.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Sonex uses your location to show you vinyl events and posts near you, and to let you share your discoveries with other vinyl enthusiasts.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

@@ -87,7 +87,7 @@ struct CollectionListView: View {
                             .foregroundColor(.white.opacity(0.6))
                         
                         TextField("Search your collection...", text: $searchText)
-                            .textFieldStyle(PlainTextFieldStyle())
+                            .sonexFieldStyle()
                             .foregroundColor(.white)
                             .onChange(of: searchText) { _ in
                                 performSearchWithDebounce()

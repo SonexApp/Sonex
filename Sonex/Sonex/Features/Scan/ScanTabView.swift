@@ -292,10 +292,15 @@ struct VinylRegistrationFlowView: View {
                 
                 switch registrationData.currentStep {
                 case .nfcScan:
-                    // This shouldn't show since we start with a scanned tag
                     EmptyView()
-                case .albumInfo:
-                    AlbumInfoView(registrationData: registrationData)
+                case .recordSearch:
+                    RecordSearchView(registrationData: registrationData)
+                case .coverSelect:
+                    CoverSelectionView(registrationData: registrationData)
+                case .albumCodes:
+                    AlbumCodesView(registrationData: registrationData)
+                case .albumDescription:
+                    AlbumDescriptionView(registrationData: registrationData)
                 case .grading:
                     GradingView(registrationData: registrationData)
                 case .pricing:
@@ -328,8 +333,7 @@ struct VinylRegistrationFlowView: View {
             }
         }
         .onAppear {
-            // Start with album info since we already have the NFC tag
-            registrationData.currentStep = .albumInfo
+            registrationData.currentStep = .recordSearch
         }
     }
 }
@@ -337,11 +341,14 @@ struct VinylRegistrationFlowView: View {
 extension VinylRegistrationData.RegistrationStep {
     var title: String {
         switch self {
-        case .nfcScan: return "Link Tag"
-        case .albumInfo: return "Album Info"
-        case .grading: return "Grading"
-        case .pricing: return "Est. Value"
-        case .confirmation: return "Confirmation"
+        case .nfcScan:          return "Link Tag"
+        case .recordSearch:     return "Find Record"
+        case .coverSelect:      return "Select Cover"
+        case .albumCodes:       return "Album Codes"
+        case .albumDescription: return "Description"
+        case .grading:          return "Grading"
+        case .pricing:          return "Est. Value"
+        case .confirmation:     return "Confirmation"
         }
     }
 }

@@ -7,6 +7,7 @@
 
 import SwiftUI
 import SonexShared
+import UserNotifications
 
 @main
 struct SonexApp: App {
@@ -25,6 +26,7 @@ struct SonexApp: App {
                     AuthView()
                 }
             }
+            .floatingKeyboardDismiss()
             .environment(router)
             .environment(nfcManager)
             .preferredColorScheme(.dark)
@@ -33,6 +35,13 @@ struct SonexApp: App {
                 print("🚀 App-level URL handler called with: \(url)")
                 // Handle background NFC launches at the app level
                 backgroundNFCManager.handleBackgroundNFCLaunch(with: url)
+            }
+            .task {
+                // Request local-notification permission once at launch.
+                // The system only shows the prompt the very first time;
+                // subsequent calls are silent no-ops.
+                let center = UNUserNotificationCenter.current()
+                _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
             }
         }
     }

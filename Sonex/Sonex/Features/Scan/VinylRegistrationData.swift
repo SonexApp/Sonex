@@ -28,11 +28,18 @@ class VinylRegistrationData {
     
     // Additional fields for enhanced entry
     var catalogNumber: String = ""
-    var matrixCode: String = ""
+    var matrixCode: String = ""   // Runout A (side A matrix)
+    var runoutB: String = ""      // Runout B (side B matrix)
     var barcode: String = ""
     var releaseEdition: ReleaseEdition = .standard
     var editionNotes: String = ""
     var mediaType: MediaType = .vinyl
+    
+    // Physical description
+    var discCount: Int = 1
+    var isGatefold: Bool = false
+    var vinylColor: String = ""
+    var vinylPattern: String = ""
     
     // MusicBrainz data
     var musicBrainzId: String?
@@ -49,7 +56,7 @@ class VinylRegistrationData {
     var vinylSize: String?
     
     // Current step in registration flow
-    var currentStep: RegistrationStep = .nfcScan
+    var currentStep: RegistrationStep = .recordSearch
     
     // Store the registered vinyl entry
     var registeredVinyl: VinylEntry?
@@ -60,10 +67,16 @@ class VinylRegistrationData {
     
     enum RegistrationStep: CaseIterable {
         case nfcScan
-        case albumInfo
-        case grading
-        case pricing
-        case confirmation
+        case recordSearch      // Step 1: Search by title / artist
+        case coverSelect       // Step 2: Pick cover art + choose Owned vs Wishlist
+        case albumCodes        // Step 3a: Catalog #, runout A/B, barcode (owned only)
+        case albumDescription  // Step 3b: Format, discs, gatefold, pressing (owned only)
+        case grading           // Step 4: Media & sleeve grade (owned only)
+        case pricing           // Step 5: Listing price
+        case confirmation      // Step 6: Summary
+        
+        // Legacy alias kept so nothing else breaks
+        static var albumInfo: RegistrationStep { .recordSearch }
     }
     
     enum MediaType: String, CaseIterable {
@@ -101,10 +114,15 @@ class VinylRegistrationData {
         coverArtUrl = nil
         catalogNumber = ""
         matrixCode = ""
+        runoutB = ""
         barcode = ""
         releaseEdition = .standard
         editionNotes = ""
         mediaType = .vinyl
+        discCount = 1
+        isGatefold = false
+        vinylColor = ""
+        vinylPattern = ""
         musicBrainzId = nil
         isLimitedEdition = false
         mediaGrade = nil
@@ -112,7 +130,7 @@ class VinylRegistrationData {
         gradeNotes = ""
         forSale = false
         askingPrice = nil
-        currentStep = .nfcScan
+        currentStep = .recordSearch
         registeredVinyl = nil
     }
     
@@ -120,54 +138,61 @@ class VinylRegistrationData {
         return !title.isEmpty && !artist.isEmpty && nfcTagHash != nil
     }
     
+    /// Steps that should be skipped for wishlist items (codes, description, grading are owned-only).
+    private static let wishlistSkippedSteps: Set<RegistrationStep> = [
+        .albumCodes, .albumDescription, .grading
+    ]
+
     func nextStep() {
         print("📄 nextStep() called - current step: \(currentStep)")
         guard let currentIndex = RegistrationStep.allCases.firstIndex(of: currentStep),
-              currentIndex < RegistrationStep.allCases.count - 1 else { 
+              currentIndex < RegistrationStep.allCases.count - 1 else {
             print("📄 nextStep() - at last step or invalid index")
-            return 
+            return
         }
-        
+
         var nextStepIndex = currentIndex + 1
-        let nextStep = RegistrationStep.allCases[nextStepIndex]
-        
-        // Skip grading step if this is a wishlist item
-        if nextStep == .grading && isWishlist {
-            print("📄 nextStep() - skipping grading step for wishlist item")
-            // Clear any existing grading data for wishlist items
+
+        // Skip owned-only steps when this is a wishlist item
+        while nextStepIndex < RegistrationStep.allCases.count &&
+              isWishlist &&
+              Self.wishlistSkippedSteps.contains(RegistrationStep.allCases[nextStepIndex]) {
+            print("📄 nextStep() - skipping step \(RegistrationStep.allCases[nextStepIndex]) for wishlist item")
+            nextStepIndex += 1
+        }
+
+        // Clear grading data when skipping those steps
+        if isWishlist {
             mediaGrade = nil
             sleeveGrade = nil
             gradeNotes = ""
-            
-            // Move to the step after grading if possible
-            nextStepIndex = min(nextStepIndex + 1, RegistrationStep.allCases.count - 1)
         }
-        
-        let finalNextStep = RegistrationStep.allCases[nextStepIndex]
+
+        let finalNextStep = RegistrationStep.allCases[min(nextStepIndex, RegistrationStep.allCases.count - 1)]
         print("📄 nextStep() - moving from \(currentStep) to \(finalNextStep)")
         currentStep = finalNextStep
         print("📄 nextStep() - current step is now: \(currentStep)")
     }
-    
+
     func previousStep() {
         print("📄 previousStep() called - current step: \(currentStep)")
         guard let currentIndex = RegistrationStep.allCases.firstIndex(of: currentStep),
-              currentIndex > 0 else { 
+              currentIndex > 0 else {
             print("📄 previousStep() - at first step or invalid index")
-            return 
+            return
         }
-        
+
         var previousStepIndex = currentIndex - 1
-        let previousStep = RegistrationStep.allCases[previousStepIndex]
-        
-        // Skip grading step in reverse if this is a wishlist item
-        if previousStep == .grading && isWishlist {
-            print("📄 previousStep() - skipping grading step for wishlist item")
-            // Move to the step before grading if possible
-            previousStepIndex = max(previousStepIndex - 1, 0)
+
+        // Skip owned-only steps in reverse when this is a wishlist item
+        while previousStepIndex > 0 &&
+              isWishlist &&
+              Self.wishlistSkippedSteps.contains(RegistrationStep.allCases[previousStepIndex]) {
+            print("📄 previousStep() - skipping step \(RegistrationStep.allCases[previousStepIndex]) for wishlist item")
+            previousStepIndex -= 1
         }
-        
-        let finalPreviousStep = RegistrationStep.allCases[previousStepIndex]
+
+        let finalPreviousStep = RegistrationStep.allCases[max(previousStepIndex, 0)]
         print("📄 previousStep() - moving from \(currentStep) to \(finalPreviousStep)")
         currentStep = finalPreviousStep
         print("📄 previousStep() - current step is now: \(currentStep)")

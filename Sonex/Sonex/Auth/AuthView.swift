@@ -267,22 +267,6 @@ struct AuthView: View {
     }
 }
 
-// MARK: - Field style modifier
-
-private extension View {
-    func sonexFieldStyle() -> some View {
-        self
-            .padding(14)
-            .background(Color.sonexSurface)
-            .foregroundStyle(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
-            }
-    }
-}
-
 // MARK: - Email Confirmation View
 
 struct EmailConfirmationView: View {

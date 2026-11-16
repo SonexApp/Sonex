@@ -567,8 +567,8 @@ struct PendingOperation: Codable, Identifiable {
 @Observable
 class SonexDBManager {
     static let shared = SonexDBManager()
-    private let supabase: SupabaseClient
-    private let cacheManager = OfflineCacheManager.shared
+    let supabase: SupabaseClient
+     let cacheManager = OfflineCacheManager.shared
     private let imageCacheManager = ImageCacheManager.shared
     private let networkMonitor = NWPathMonitor()
     private let networkQueue = DispatchQueue(label: "NetworkMonitor")
@@ -895,10 +895,25 @@ class SonexDBManager {
     
     private func checkCurrentSession() async {
         do {
-            let session = try await supabase.auth.session
+            // refreshSession() both reloads the persisted session from the
+            // keychain AND exchanges a near-expired token for a fresh one.
+            // This guarantees the Supabase client's internal store holds a
+            // valid access token before any authenticated request is made,
+            // eliminating the race where requests fire before the async
+            // session restore completes (auth_user: null → 404 on RPCs).
+            let session = try await supabase.auth.refreshSession()
             await updateSessionCache(session)
         } catch {
-            await clearSessionCache()
+            // refreshSession throws if there is no persisted session (i.e. the
+            // user has never signed in or has signed out). Fall back to a
+            // non-refreshing read so we can still detect an existing session
+            // that doesn't need refreshing yet.
+            do {
+                let session = try await supabase.auth.session
+                await updateSessionCache(session)
+            } catch {
+                await clearSessionCache()
+            }
         }
     }
     
@@ -933,7 +948,7 @@ class SonexDBManager {
     }
     
     /// Returns the SonexUser's ID (different from the auth user ID)
-    private func getCurrentSonexUserId() async throws -> String {
+    func getCurrentSonexUserId() async throws -> String {
         let currentUser = try await fetchCurrentUser()
         return currentUser.id
     }
@@ -1101,7 +1116,7 @@ extension SonexDBManager {
     
     // MARK: - Crates Cache Management
     
-    private func clearCratesCache() async {
+    func clearCratesCache() async {
         _cachedCrates = nil
         _cachedCratesWithCounts = nil
         _cratesCacheTimestamp = nil
@@ -1180,7 +1195,7 @@ extension SonexDBManager {
     // MARK: - Vinyl Entries Cache Management
 
     
-    private func clearAllVinylEntriesCache() async {
+    func clearAllVinylEntriesCache() async {
         _cachedVinylEntries.removeAll()
         _vinylEntriesCacheTimestamps.removeAll()
         cacheManager.clearAllVinylEntriesCache()
@@ -1866,28 +1881,13 @@ extension SonexDBManager {
         return result.first?.count ?? 0
     }
     
-    /// Fetches the count of exchanges (both as buyer and seller) for the current user
+    /// Number of completed swaps for any user. Exchange rows are private to their
+    /// participants, so this goes through an aggregate-only database function.
     private func fetchExchangesCount(userId: String) async throws -> Int {
-        // Count as seller
-        let sellerResult: [CountResult] = try await supabase
-            .from("exchanges")
-            .select("count", head: false, count: .exact)
-            .eq("seller_id", value: userId)
+        try await supabase
+            .rpc("completed_swap_count", params: ["p_user_id": userId])
             .execute()
             .value
-        
-        // Count as buyer
-        let buyerResult: [CountResult] = try await supabase
-            .from("exchanges")
-            .select("count", head: false, count: .exact)
-            .eq("buyer_id", value: userId)
-            .execute()
-            .value
-        
-        let sellerCount = sellerResult.first?.count ?? 0
-        let buyerCount = buyerResult.first?.count ?? 0
-        
-        return sellerCount + buyerCount
     }
     
     /// Fetches the total number of vinyl records for a specific user
@@ -2079,98 +2079,98 @@ extension SonexDBManager {
         }
     }
     
-    /// Fetches the exchange history for the current user
-    func fetchExchangeHistory() async throws -> [ExchangeSummary] {
-        print("💱 [fetchExchangeHistory] Fetching exchange history")
-        
-        guard userID != nil else { 
-            print("❌ [fetchExchangeHistory] Not authenticated - userID is nil")
-            throw SonexDBError.notAuthenticated 
-        }
-        
-        guard isOnline else {
-            print("📱 [fetchExchangeHistory] Offline - cannot fetch exchange history")
-            throw SonexDBError.noNetworkConnection
-        }
-        
-        do {
-            let sonexUserId = try await getCurrentSonexUserId()
-            print("👤 [fetchExchangeHistory] Sonex user ID: \(sonexUserId)")
-            
-            // Fetch exchanges where user is either seller or buyer
-            let response = try await supabase
-                .from("exchanges")
-                .select("""
-                    id,
-                    seller_id,
-                    buyer_id,
-                    record_ids,
-                    total_price,
-                    status,
-                    completed_at,
-                    seller:users!exchanges_seller_id_fkey(
-                        id,
-                        user_id,
-                        username,
-                        display_name,
-                        avatar_url,
-                        bio,
-                        address,
-                        created_at
-                    ),
-                    buyer:users!exchanges_buyer_id_fkey(
-                        id,
-                        user_id,
-                        username,
-                        display_name,
-                        avatar_url,
-                        bio,
-                        address,
-                        created_at
-                    )
-                """)
-                .or("seller_id.eq.\(sonexUserId),buyer_id.eq.\(sonexUserId)")
-                .order("completed_at", ascending: false, nullsFirst: false)
-                .order("id", ascending: false)
-                .execute()
-            
-            // Parse the response manually since we're dealing with nested data
-            let data = response.data
-            
-            let decoder = JSONDecoder()
-            let exchangeResponses = try decoder.decode([ExchangeWithUsers].self, from: data)
-            
-            print("✅ [fetchExchangeHistory] Successfully fetched \(exchangeResponses.count) exchanges")
-            
-            // Convert to ExchangeSummary objects
-            let exchangeSummaries = exchangeResponses.compactMap { response -> ExchangeSummary? in
-                let isSellerInExchange = response.sellerId == sonexUserId
-                let otherUser = isSellerInExchange ? response.buyer : response.seller
-                
-                guard let otherUser = otherUser else {
-                    print("⚠️ [fetchExchangeHistory] Missing user data for exchange \(response.id)")
-                    return nil
-                }
-                
-                return ExchangeSummary(
-                    id: response.id,
-                    otherUser: otherUser,
-                    recordCount: response.recordIds?.count ?? 0,
-                    totalPrice: response.totalPrice,
-                    status: response.status,
-                    isSellerInExchange: isSellerInExchange,
-                    completedAt: response.completedAt
-                )
-            }
-            
-            print("✅ [fetchExchangeHistory] Converted to \(exchangeSummaries.count) ExchangeSummary objects")
-            return exchangeSummaries
-            
-        } catch {
-            print("❌ [fetchExchangeHistory] Failed to fetch exchange history: \(error)")
-            throw error
-        }
-    }
+//    /// Fetches the exchange history for the current user
+//    func fetchExchangeHistory() async throws -> [ExchangeSummary] {
+//        print("💱 [fetchExchangeHistory] Fetching exchange history")
+//        
+//        guard userID != nil else { 
+//            print("❌ [fetchExchangeHistory] Not authenticated - userID is nil")
+//            throw SonexDBError.notAuthenticated 
+//        }
+//        
+//        guard isOnline else {
+//            print("📱 [fetchExchangeHistory] Offline - cannot fetch exchange history")
+//            throw SonexDBError.noNetworkConnection
+//        }
+//        
+//        do {
+//            let sonexUserId = try await getCurrentSonexUserId()
+//            print("👤 [fetchExchangeHistory] Sonex user ID: \(sonexUserId)")
+//            
+//            // Fetch exchanges where user is either seller or buyer
+//            let response = try await supabase
+//                .from("exchanges")
+//                .select("""
+//                    id,
+//                    seller_id,
+//                    buyer_id,
+//                    record_ids,
+//                    total_price,
+//                    status,
+//                    completed_at,
+//                    seller:users!exchanges_seller_id_fkey(
+//                        id,
+//                        user_id,
+//                        username,
+//                        display_name,
+//                        avatar_url,
+//                        bio,
+//                        address,
+//                        created_at
+//                    ),
+//                    buyer:users!exchanges_buyer_id_fkey(
+//                        id,
+//                        user_id,
+//                        username,
+//                        display_name,
+//                        avatar_url,
+//                        bio,
+//                        address,
+//                        created_at
+//                    )
+//                """)
+//                .or("seller_id.eq.\(sonexUserId),buyer_id.eq.\(sonexUserId)")
+//                .order("completed_at", ascending: false, nullsFirst: false)
+//                .order("id", ascending: false)
+//                .execute()
+//            
+//            // Parse the response manually since we're dealing with nested data
+//            let data = response.data
+//            
+//            let decoder = JSONDecoder()
+//            let exchangeResponses = try decoder.decode([ExchangeWithUsers].self, from: data)
+//            
+//            print("✅ [fetchExchangeHistory] Successfully fetched \(exchangeResponses.count) exchanges")
+//            
+//            // Convert to ExchangeSummary objects
+//            let exchangeSummaries = exchangeResponses.compactMap { response -> ExchangeSummary? in
+//                let isSellerInExchange = response.sellerId == sonexUserId
+//                let otherUser = isSellerInExchange ? response.buyer : response.seller
+//                
+//                guard let otherUser = otherUser else {
+//                    print("⚠️ [fetchExchangeHistory] Missing user data for exchange \(response.id)")
+//                    return nil
+//                }
+//                
+//                return ExchangeSummary(
+//                    id: response.id,
+//                    otherUser: otherUser,
+//                    recordCount: response.recordIds?.count ?? 0,
+//                    totalPrice: response.totalPrice,
+//                    status: response.status,
+//                    isSellerInExchange: isSellerInExchange,
+//                    completedAt: response.completedAt
+//                )
+//            }
+//            
+//            print("✅ [fetchExchangeHistory] Converted to \(exchangeSummaries.count) ExchangeSummary objects")
+//            return exchangeSummaries
+//            
+//        } catch {
+//            print("❌ [fetchExchangeHistory] Failed to fetch exchange history: \(error)")
+//            throw error
+//        }
+//    }
     
     /// Fetches a user by their ID (not auth user ID, but Sonex user ID)
     func fetchUserById(_ userId: String) async throws -> SonexUser {

@@ -316,8 +316,6 @@ struct PricingView: View {
                     isRegistering = false
                 }
             }
-            
-            registrationData.nextStep()
         }
     }
 }

@@ -67,6 +67,7 @@ struct AlbumInfoView: View {
                 }
                 .padding(.vertical, 24)
             }
+//            .keyboardDismissToolbar()
             
             bottomButtonSection
         }
@@ -752,11 +753,7 @@ extension AlbumInfoView {
                 if registrationData.label.isEmpty, let label = firstRelease.labelName {
                     registrationData.label = label
                 }
-                
-                // Try to get cover art
-                if let coverArtUrl = try? await musicBrainzManager.getCoverArtURL(releaseId: firstRelease.id) {
-                    registrationData.coverArtUrl = coverArtUrl
-                }
+                // Cover art is handled in the dedicated CoverSelectionView step
             }
             
             // Set format to Vinyl
@@ -764,8 +761,6 @@ extension AlbumInfoView {
             
         } catch {
             print("Error fetching basic release data: \(error)")
-            
-            // Even if API fails, set format to Vinyl
             registrationData.format = "Vinyl"
         }
         
@@ -957,27 +952,19 @@ extension AlbumInfoView {
                    let catalogNumber = firstRelease.labelInfo?.first?.catalogNumber {
                     registrationData.catalogNumber = catalogNumber
                 }
-                
-                // Try to get cover art if not already set
-                if registrationData.coverArtUrl == nil,
-                   let coverArtUrl = try? await musicBrainzManager.getCoverArtURL(releaseId: firstRelease.id) {
-                    registrationData.coverArtUrl = coverArtUrl
-                }
+                // Cover art is selected in the dedicated CoverSelectionView step
             }
             
             // Set format to Vinyl
             registrationData.format = "Vinyl"
             
-            // Proceed to next step
+            // Proceed to next step (coverSelect)
             registrationData.nextStep()
             
         } catch {
             print("Error fetching complete release data: \(error)")
-            
-            // Even if API fails, set format to Vinyl
             registrationData.format = "Vinyl"
-            
-            // Still proceed to next step even if API fails
+            // Still proceed even if the API fails
             registrationData.nextStep()
         }
         

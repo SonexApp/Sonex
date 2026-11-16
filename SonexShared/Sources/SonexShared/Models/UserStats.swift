@@ -13,14 +13,15 @@ public enum FriendshipStatus: String, Codable, CaseIterable {
     case declined = "declined"
 }
 
-/// Exchange status enumeration  
+/// Exchange status enumeration
 public enum ExchangeStatus: String, Codable, CaseIterable {
-    case pending = "pending"
-    case accepted = "accepted"
-    case cancelled = "cancelled"
-    case completed = "completed"
-    case disputed = "disputed"
-    case countered = "countered"
+    case pending   = "pending"
+    case offer     = "offer"
+    case counter   = "counter"
+    case accepted  = "accepted"
+    case confirmed = "confirmed"
+    case swapped   = "swapped"
+    case rejected  = "rejected"
 }
 
 /// Comprehensive statistics for a user's profile
