@@ -77,6 +77,7 @@ extension SonexDBManager {
         // Ownership and crate membership changed server-side.
         await clearAllVinylEntriesCache()
         await clearCratesCache()
+        notifyProfileStatsChanged(otherUserId: exchange.sellerId == exchange.lastActorId ? exchange.buyerId : exchange.sellerId)
         return exchange
     }
 
@@ -124,47 +125,6 @@ extension SonexDBManager {
             print("❌ [fetchActiveExchanges] Decode error: \(error)")
             throw error
         }
-    }
-
-    /// Friends' completed swaps feed for the ExchangeTabView social section.
-    func fetchFriendsRecentSwaps(limit: Int = 20) async throws -> [Exchange] {
-        try requireExchangeSession()
-
-        let me = try await getCurrentSonexUserId()
-
-        let friendships: [Friendship] = try await supabase
-            .from("friendships")
-            .select()
-            .or("requester_id.eq.\(me),addressee_id.eq.\(me)")
-            .in("status", value: ["following", "accepted"])
-            .execute()
-            .value
-
-        // Friendship uses requesterID / addresseeID (optional UserID? aka UUID?)
-        // Convert each UUID to its lowercased string so we can compare against
-        // `me` (a String) and interpolate safely into the Supabase filter clause.
-        let friendIds = Set(
-            friendships.flatMap {
-                [$0.requesterID, $0.addresseeID].compactMap { $0?.uuidString.lowercased() }
-            }
-        ).filter { $0 != me }
-
-        guard !friendIds.isEmpty else { return [] }
-
-        let orClause = friendIds
-            .map { "seller_id.eq.\($0),buyer_id.eq.\($0)" }
-            .joined(separator: ",")
-
-        let exchanges: [Exchange] = try await supabase
-            .from("exchanges")
-            .select()
-            .eq("status", value: "swapped")
-            .or(orClause)
-            .order("completed_at", ascending: false)
-            .limit(limit)
-            .execute()
-            .value
-        return exchanges
     }
 
     /// Batch-fetch both vinyl records for an exchange in a single query.
@@ -252,24 +212,23 @@ extension SonexDBManager {
         }
     }
 
-    // MARK: 3.7 fetchExchangeHistory (replaces stale implementation)
+    // MARK: 3.7 Completed exchanges
 
-    /// Full history of exchanges involving the current user (all statuses),
-    /// sorted by most recently completed then most recently updated.
-    /// Replaces the old implementation that incorrectly referenced `record_ids`/`total_price`.
-    func fetchExchangeHistory() async throws -> [Exchange] {
+    /// The current user's completed exchanges (`swapped`), newest first.
+    /// Backs the profile "Exchanges" list, so it matches the stat, which
+    /// counts completed swaps only (`completed_swap_count`).
+    func fetchCompletedExchanges() async throws -> [Exchange] {
         try requireExchangeSession()
 
         let me = try await getCurrentSonexUserId()
-        let exchanges: [Exchange] = try await supabase
+        return try await supabase
             .from("exchanges")
             .select()
             .or("seller_id.eq.\(me),buyer_id.eq.\(me)")
+            .eq("status", value: ExchangeStatus.swapped.rawValue)
             .order("completed_at", ascending: false, nullsFirst: false)
-            .order("updated_at", ascending: false)
             .execute()
             .value
-        return exchanges
     }
 
     // MARK: 3.8 Realtime channels

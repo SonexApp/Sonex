@@ -138,24 +138,6 @@ struct UserProfilePayload: Encodable {
     }
 }
 
-struct ProfileUpdatePayload: Encodable {
-    var username: String?
-    var displayName: String?
-    var avatarUrl: String?
-    var bio: String?
-    var address: String?
-    var is_signature: Bool?
-
-    enum CodingKeys: String, CodingKey {
-        case username
-        case displayName = "display_name"
-        case avatarUrl  = "avatar_url"
-        case bio
-        case is_signature = "is_signature"
-        case address
-    }
-}
-
 struct VinylEntryPayload: Encodable {
     var ownerId: String
     var title: String

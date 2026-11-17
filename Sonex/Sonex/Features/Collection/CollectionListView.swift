@@ -216,6 +216,10 @@ struct CollectionListView: View {
         .refreshable {
             await loadCrates(forceRefresh: true)
         }
+        // BUG-14: crate counts and album stacks must reflect deletions.
+        .onReceive(NotificationCenter.default.publisher(for: .collectionDidChange)) { _ in
+            Task { await loadCrates(forceRefresh: true) }
+        }
         .sheet(isPresented: $showingAddCrate) {
             AddCrateSheet {
                 Task {

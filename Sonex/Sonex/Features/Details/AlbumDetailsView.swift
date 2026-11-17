@@ -37,6 +37,7 @@ struct AlbumDetailsView: View {
     @State private var isAddingToWishlist = false
     @State private var showingDeleteConfirmation = false
     @State private var isDeletingRecord = false
+    @State private var deleteError: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(TabRouter.self) private var tabRouter
     
@@ -106,6 +107,14 @@ struct AlbumDetailsView: View {
                     await uploadCoverArt(capturedImage)
                 }
             }
+        }
+        .alert("Couldn't Delete Record", isPresented: Binding(
+            get: { deleteError != nil },
+            set: { if !$0 { deleteError = nil } }
+        )) {
+            Button("OK", role: .cancel) { deleteError = nil }
+        } message: {
+            Text(deleteError ?? "")
         }
         .alert("Upload Error", isPresented: .constant(uploadError != nil)) {
             Button("OK") {
@@ -1485,12 +1494,8 @@ struct AlbumDetailsView: View {
         } catch {
             print("❌ [deleteRecord] Failed \(actionDescription) of vinyl record: \(error)")
             
-            // You could show an error alert here if needed
-            // For now, just log the error
             await MainActor.run {
-                // Handle error - could show alert to user
-                let errorAction = isInWishlistCrate ? "remove from wishlist" : "delete record"
-                print("Failed to \(errorAction): \(error.localizedDescription)")
+                deleteError = error.localizedDescription
             }
         }
     }

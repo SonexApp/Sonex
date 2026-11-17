@@ -119,12 +119,12 @@ struct UserDetailsView: View {
                 await loadAllData()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("UserStatsDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .userStatsDidChange)) { _ in
             Task {
                 await loadUserStats()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ViewedUserStatsDidChange"))) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: .viewedUserStatsDidChange)) { notification in
             if let userInfo = notification.object as? [String: String],
                let notificationUserId = userInfo["userId"],
                notificationUserId == userId {
@@ -465,19 +465,7 @@ extension UserDetailsView {
             
             // Refresh following status to ensure consistency
             await loadFollowingStatus()
-            
-            // Post notification to refresh ProfileTabView stats (current user's stats)
-            print("Posting notification to refresh current user's stats")
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            print("Posting notification to refresh following lists")
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post a specific notification for the viewed user if needed
-            print("Posting notification for viewed user stats change")
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": userId])
-            
+
         } catch {
             print("Failed to toggle follow status: \(error)")
             // Revert the UI state on error
@@ -557,7 +545,7 @@ struct UserStatsDisplayView: View {
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .padding(.horizontal, 16)
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ViewedUserStatsDidChange"))) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: .viewedUserStatsDidChange)) { notification in
             if let userInfo = notification.object as? [String: String],
                let notificationUserId = userInfo["userId"],
                notificationUserId == userId {

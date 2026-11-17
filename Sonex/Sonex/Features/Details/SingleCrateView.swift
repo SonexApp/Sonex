@@ -122,6 +122,13 @@ struct SingleCrateView: View {
             tabRouter.showDock()
         }
         .task { await loadVinylEntries() }
+        // BUG-14: drop a deleted record from the stack immediately, then reload.
+        .onReceive(NotificationCenter.default.publisher(for: .collectionDidChange)) { note in
+            if let id = (note.object as? [String: String])?["vinylId"] {
+                vinylEntries.removeAll { $0.id == id }
+            }
+            Task { await loadVinylEntries() }
+        }
         .sheet(isPresented: $showingAlbumDetails) {
             if let vinyl = selectedVinyl {
                 AlbumDetailsView(vinyl: vinyl)

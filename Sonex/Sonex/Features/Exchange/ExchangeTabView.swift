@@ -1,7 +1,7 @@
 // ExchangeTabView.swift
 // Sonex
 //
-// PRD §5.1 — Exchange tab: Active Exchanges list + Friends' Recent Swaps feed.
+// PRD §5.1 — Exchange tab: the current user's active exchanges (SNX-16).
 // Realtime: subscribes two myExchangesChannel channels (seller_id + buyer_id) on .task,
 //           AND a messages channel so new chat messages also trigger a refresh.
 // Unsubscribes on .onDisappear. Quick Swap FAB in the bottom-right corner.
@@ -22,28 +22,16 @@ final class ExchangeTabViewModel {
 
     // MARK: State
     var activeExchanges: [Exchange] = []
-    var recentSwaps: [Exchange] = []
 
     // Counterparty user cache: exchange.id → SonexUser
     var counterpartyCache: [String: SonexUser] = [:]
 
-    // Hydrated vinyl cache: exchange.id → (sold, bought)
-    var vinylCache: [String: (sold: VinylEntry?, bought: VinylEntry?)] = [:]
-
     var isLoadingActive = false
-    var isLoadingSwaps  = false
     var errorMessage: String?
 
     var currentSonexUserId: String?
 
     // MARK: Load
-
-    func loadAll() async {
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.loadActiveExchanges() }
-            group.addTask { await self.loadRecentSwaps() }
-        }
-    }
 
     func loadActiveExchanges() async {
         isLoadingActive = true
@@ -62,23 +50,6 @@ final class ExchangeTabViewModel {
         } catch {
             print("❌ [ExchangeTabViewModel] fetchActiveExchanges: \(error)")
             errorMessage = error.localizedDescription
-        }
-    }
-
-    func loadRecentSwaps() async {
-        isLoadingSwaps = true
-        defer { isLoadingSwaps = false }
-        do {
-            let exchanges = try await db.fetchFriendsRecentSwaps()
-            recentSwaps = exchanges
-            // Batch hydrate vinyl for the swaps feed in one pass
-            await hydrateVinylBatch(for: exchanges)
-            await hydrateCounterparties(for: exchanges)
-        } catch is CancellationError {
-            print("⚠️ [ExchangeTabViewModel] fetchFriendsRecentSwaps cancelled")
-        } catch {
-            print("❌ [ExchangeTabViewModel] fetchFriendsRecentSwaps: \(error)")
-            // Non-fatal — friends feed silently fails
         }
     }
 
@@ -113,46 +84,6 @@ final class ExchangeTabViewModel {
             }
         }
     }
-
-    /// One-shot batch vinyl hydration for a page of swaps — collects all IDs, one `.in()` call.
-    private func hydrateVinylBatch(for exchanges: [Exchange]) async {
-        let uncached = exchanges.filter { vinylCache[$0.id] == nil }
-        guard !uncached.isEmpty else { return }
-        do {
-            let pairs = try await db.hydratedRecordsBatch(for: uncached)
-            for (exchangeId, pair) in pairs {
-                vinylCache[exchangeId] = pair
-            }
-        } catch {
-            print("⚠️ [ExchangeTabViewModel] vinyl batch hydration: \(error)")
-        }
-    }
-}
-
-// MARK: - SonexDBManager batch helper (extension scoped to this file)
-//
-// Collects all sellingId/buyingId across a page of exchanges into one `.in()` query
-// rather than N individual `hydratedRecords(for:)` calls.
-
-private extension SonexDBManager {
-    func hydratedRecordsBatch(
-        for exchanges: [Exchange]
-    ) async throws -> [String: (sold: VinylEntry?, bought: VinylEntry?)] {
-        let allIds = Set(exchanges.flatMap { [$0.sellingId, $0.buyingId].compactMap { $0 } })
-        guard !allIds.isEmpty else { return [:] }
-        let rows: [VinylEntry] = try await supabase
-            .from("vinyl_entries")
-            .select()
-            .in("id", value: Array(allIds))
-            .execute()
-            .value
-        let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
-        return Dictionary(
-            uniqueKeysWithValues: exchanges.map { ex in
-                (ex.id, (sold: ex.sellingId.flatMap { byId[$0] }, bought: ex.buyingId.flatMap { byId[$0] }))
-            }
-        )
-    }
 }
 
 // MARK: - Root View
@@ -173,12 +104,11 @@ struct ExchangeTabView: View {
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
                         activeExchangesSection
-                        friendsSwapsSection
                     }
                     .padding(.bottom, 16)
                 }
                 .refreshable {
-                    await vm.loadAll()
+                    await vm.loadActiveExchanges()
                 }
                 // The FAB sits in a safeAreaInset so it always clears the home
                 // indicator. The dock itself lives above the safe area in RootView,
@@ -216,14 +146,14 @@ struct ExchangeTabView: View {
                 if vm.currentSonexUserId == nil {
                     vm.currentSonexUserId = try? await db.getCurrentSonexUserId()
                 }
-                await vm.loadAll()
+                await vm.loadActiveExchanges()
             }
             // ── Realtime subscription task ────────────────────────────────────
             // Runs indefinitely (async for-await). Separate from the load task
             // so neither blocks nor cancels the other.
             .task(id: "realtime") {
                 // Wait until we have a user ID before subscribing.
-                // If loadAll() hasn't resolved it yet we try once ourselves.
+                // If the load task hasn't resolved it yet we try once ourselves.
                 if vm.currentSonexUserId == nil {
                     vm.currentSonexUserId = try? await db.getCurrentSonexUserId()
                 }
@@ -275,35 +205,6 @@ struct ExchangeTabView: View {
                 title: "Active Exchanges",
                 badge: vm.activeExchanges.isEmpty ? nil : vm.activeExchanges.count
             )
-        }
-    }
-
-    // MARK: - Friends' Recent Swaps Section
-
-    private var friendsSwapsSection: some View {
-        Section {
-            if vm.isLoadingSwaps && vm.recentSwaps.isEmpty {
-                loadingRow(label: "Loading swaps…")
-            } else if vm.recentSwaps.isEmpty && !vm.isLoadingSwaps {
-                emptyRow(
-                    icon: "person.2.circle",
-                    text: "No recent swaps from people you follow"
-                )
-            } else {
-                ForEach(vm.recentSwaps) { exchange in
-                    FriendSwapRow(
-                        exchange: exchange,
-                        sellerUser: vm.counterpartyCache[exchange.id],
-                        vinyl: vm.vinylCache[exchange.id]
-                    )
-
-                    Divider()
-                        .background(Color.white.opacity(0.08))
-                        .padding(.leading, 16)
-                }
-            }
-        } header: {
-            sectionHeader(title: "Friends' Recent Swaps", badge: nil)
         }
     }
 
@@ -627,99 +528,6 @@ private struct ActiveExchangeRow: View {
         ]
         let hash = abs((counterparty?.id ?? "").hashValue)
         return colors[hash % colors.count]
-    }
-}
-
-// MARK: - FriendSwapRow
-
-private struct FriendSwapRow: View {
-    let exchange: Exchange
-    let sellerUser: SonexUser?
-    let vinyl: (sold: VinylEntry?, bought: VinylEntry?)?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            // Parties line
-            HStack(spacing: 4) {
-                partyInitialBadge(sellerUser)
-                Image(systemName: "arrow.left.arrow.right")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.4))
-                counterBadge
-                Spacer()
-                if let completedAt = exchange.completedAt {
-                    Text(relativeDate(completedAt))
-                        .font(.system(size: 11))
-                        .foregroundStyle(.white.opacity(0.35))
-                }
-            }
-
-            // Vinyl titles
-            HStack(spacing: 8) {
-                vinylTile(vinyl?.sold)
-                Image(systemName: "arrow.triangle.swap")
-                    .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.35))
-                vinylTile(vinyl?.bought)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 12)
-    }
-
-    private func partyInitialBadge(_ user: SonexUser?) -> some View {
-        Circle()
-            .fill(Color.white.opacity(0.12))
-            .frame(width: 24, height: 24)
-            .overlay {
-                Text(user.map { String(($0.displayName ?? $0.username).prefix(2).uppercased()) } ?? "?")
-                    .font(.system(size: 9, weight: .semibold))
-                    .foregroundStyle(.white)
-            }
-    }
-
-    // The buyer side doesn't have a cached user in the swap feed — show their initial
-    // from the exchange data if available.
-    private var counterBadge: some View {
-        Circle()
-            .fill(Color.white.opacity(0.12))
-            .frame(width: 24, height: 24)
-            .overlay {
-                Image(systemName: "person.fill")
-                    .font(.system(size: 10))
-                    .foregroundStyle(.white.opacity(0.6))
-            }
-    }
-
-    private func vinylTile(_ entry: VinylEntry?) -> some View {
-        Group {
-            if let entry {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.title)
-                        .font(.system(size: 12, weight: .medium))
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                    Text(entry.artist)
-                        .font(.system(size: 10))
-                        .foregroundStyle(.white.opacity(0.5))
-                        .lineLimit(1)
-                }
-            } else {
-                Text("—")
-                    .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.25))
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private func relativeDate(_ iso: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        guard let date = formatter.date(from: iso) else { return "" }
-        let rel = RelativeDateTimeFormatter()
-        rel.unitsStyle = .abbreviated
-        return rel.localizedString(for: date, relativeTo: .now)
     }
 }
 

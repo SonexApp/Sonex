@@ -7,10 +7,13 @@
 
 // ProfileTabView.swift
 import SwiftUI
+import Supabase
 import SonexShared
 
 struct ProfileTabView: View {
     private let dbManager = SonexDBManager.shared
+    @Environment(TabRouter.self) private var router
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showingSignOutAlert = false
     @State private var userProfile: SonexUser?
     @State private var userStats: UserStats?
@@ -415,14 +418,59 @@ struct ProfileTabView: View {
                 userRSVPPosts = []
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("UserStatsDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .userStatsDidChange)) { _ in
             Task {
                 await loadUserStats()
             }
         }
+        // SNX-17: every tab stays alive in TabContentRouter's ZStack, so
+        // .onAppear only fires once. Refresh whenever the Profile tab is shown
+        // and when the app returns to the foreground on it.
+        .onChange(of: router.selectedTab) { _, tab in
+            if tab == .profile { Task { await loadUserStats() } }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && router.selectedTab == .profile {
+                Task { await loadUserStats() }
+            }
+        }
+        // Someone followed you → refresh Followers right away.
+        .task(id: userProfile?.id) {
+            await watchNewFollowers()
+        }
     }
     
     // MARK: - Methods
+
+    /// Listens for follow rows addressed to the signed-in user for as long as
+    /// the view lives. Unfollows (deletes) can't be filtered by Realtime, so
+    /// they're picked up by the tab-selection / foreground refresh above.
+    private func watchNewFollowers() async {
+        guard let me = userProfile?.id else { return }
+        let channel = dbManager.myFollowersChannel()
+        let changes = channel.postgresChange(
+            AnyAction.self,
+            schema: "public",
+            table: "friendships",
+            filter: .eq("addressee_id", value: me)
+        )
+        do {
+            try await channel.subscribeWithError()
+        } catch {
+            // Non-fatal: tab-selection and foreground refreshes still apply.
+            return
+        }
+        for await change in changes {
+            switch change {
+            case .insert, .update:
+                dbManager.notifyProfileStatsChanged(followGraphChanged: true)
+            default:
+                break
+            }
+        }
+        // Loop ends when the task is cancelled (sign-out / profile change).
+        await channel.unsubscribe()
+    }
     
     @MainActor
     private func checkUserProfile() async {
@@ -521,8 +569,6 @@ struct ProfileTabView: View {
     }
 }
 
-
-
 // MARK: - User Stats View
 
 enum StatType {
@@ -590,8 +636,7 @@ struct UserStatsView: View {
                 }
                 .buttonStyle(PlainButtonStyle())
             }
-            
-        
+
         }
         .padding(.horizontal, 16)
     }
@@ -822,14 +867,14 @@ struct FollowingOverlayView: View {
                 await updateFollowingUserIds()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("UserStatsDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .userStatsDidChange)) { _ in
             print("FollowingOverlayView: Received UserStatsDidChange notification - refreshing following list")
             Task {
                 await loadFollowing()
                 await updateFollowingUserIds()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FollowingListDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .followingListDidChange)) { _ in
             print("FollowingOverlayView: Received FollowingListDidChange notification - refreshing following list")
             Task {
                 await loadFollowing()
@@ -1120,15 +1165,7 @@ struct FollowingOverlayView: View {
             // Refresh the connections
             await loadFollowing()
             await updateFollowingUserIds()
-            
-            // Post notification to refresh main profile stats
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post notification for the specific user that was followed/unfollowed
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": user.id])
+
         } catch {
             print("Error toggling follow: \(error)")
             // TODO: Show error alert to user
@@ -1157,15 +1194,7 @@ struct FollowingOverlayView: View {
             // Refresh the connections for consistency
             await loadFollowing()
             await updateFollowingUserIds()
-            
-            // Post notification to refresh main profile stats
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post notification for the specific user that was followed/unfollowed
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": user.id])
+
         } catch {
             print("Error toggling follow: \(error)")
             // Revert the UI change if the API call failed
@@ -1190,16 +1219,7 @@ struct FollowingOverlayView: View {
             // Refresh the list to ensure consistency
             await loadFollowing()
             await updateFollowingUserIds()
-            
-            // Post notification to refresh main profile stats
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post notification for the specific user that was unfollowed
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": userId])
-            
+
         } catch {
             print("❌ [FollowingOverlayView] Error unfollowing user: \(error)")
             // Revert UI changes if the API call failed
@@ -1360,11 +1380,11 @@ struct FollowersOverlayView: View {
         .onAppear {
             loadFollowersAndFollowing()
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("UserStatsDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .userStatsDidChange)) { _ in
             print("FollowersOverlayView: Received UserStatsDidChange notification - refreshing followers list")
             loadFollowersAndFollowing()
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FollowingListDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .followingListDidChange)) { _ in
             print("FollowersOverlayView: Received FollowingListDidChange notification - refreshing followers list")
             loadFollowersAndFollowing()
         }
@@ -1479,16 +1499,7 @@ struct FollowersOverlayView: View {
             // Refresh both lists
             await loadFollowing()
             await loadFollowers()
-            
-            // Post notification to refresh main profile stats
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post notification for the specific user that was followed
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": userId])
-            
+
         } catch {
             print("Error following user: \(error)")
             // TODO: Show error alert to user
@@ -1503,16 +1514,7 @@ struct FollowersOverlayView: View {
             // Refresh both lists
             await loadFollowing()
             await loadFollowers()
-            
-            // Post notification to refresh main profile stats
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post notification for the specific user that was unfollowed
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": userId])
-            
+
         } catch {
             print("Error unfollowing user: \(error)")
             // TODO: Show error alert to user
@@ -1565,7 +1567,7 @@ struct ExchangesOverlayView: View {
                             .font(.headline)
                             .foregroundStyle(.white)
                         
-                        Text("Your vinyl exchanges will appear here")
+                        Text("Completed exchanges will appear here")
                             .font(.body)
                             .foregroundStyle(.white.opacity(0.6))
                             .multilineTextAlignment(.center)
@@ -1582,11 +1584,11 @@ struct ExchangesOverlayView: View {
                                 
                                 Spacer()
                                 
-                                Text(exchange.status.rawValue.capitalized)
+                                Text("Completed")
                                     .font(.caption)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
-                                    .background(statusColor(exchange.status))
+                                    .background(Color.sonexAmber)
                                     .foregroundStyle(.black)
                                     .clipShape(RoundedRectangle(cornerRadius: 4))
                             }
@@ -1598,8 +1600,8 @@ struct ExchangesOverlayView: View {
                                         .foregroundStyle(Color.sonexAmber)
                                 }
                                 
-                                if let updatedAt = exchange.updatedAt {
-                                    Text(updatedAt.prefix(10))
+                                if let completedAt = exchange.completedAt ?? exchange.updatedAt {
+                                    Text(completedAt.prefix(10))
                                         .font(.caption)
                                         .foregroundStyle(.white.opacity(0.5))
                                 }
@@ -1635,7 +1637,7 @@ struct ExchangesOverlayView: View {
         
         Task {
             do {
-                let fetchedExchanges = try await dbManager.fetchExchangeHistory()
+                let fetchedExchanges = try await dbManager.fetchCompletedExchanges()
                 await MainActor.run {
                     self.exchanges = fetchedExchanges
                     self.isLoading = false
@@ -1648,22 +1650,7 @@ struct ExchangesOverlayView: View {
             }
         }
     }
-    
-    private func statusColor(_ status: ExchangeStatus) -> Color {
-        switch status {
-        case .pending, .offer, .counter:
-            return Color.orange
-        case .accepted, .confirmed:
-            return Color.green
-        case .swapped:
-            return Color.sonexAmber
-        case .rejected:
-            return Color.red
-        }
-    }
 }
-
-
 
 // MARK: - User Search Result View
 
@@ -1872,21 +1859,10 @@ struct EditProfileView: View {
         isLoading = true
         errorMessage = nil
         
-        let trimmedUsername = username.trim()
-        let trimmedDisplayName = displayName.trim().isEmpty ? nil : displayName.trim()
-        let trimmedBio = bio.trim().isEmpty ? nil : bio.trim()
-        let trimmedAddress = address.trim().isEmpty ? nil : address.trim()
-        
         do {
-            let updatePayload = ProfileUpdatePayload(
-                username: trimmedUsername,
-                displayName: trimmedDisplayName,
-                avatarUrl: nil,
-                bio: trimmedBio,
-                address: trimmedAddress
-            )
-            try await dbManager.updateProfile(updatePayload)
-            
+            // Emptied fields are cleared on the server, not ignored (BUG-03).
+            try await dbManager.updateProfile(.fromForm(
+                username: username, displayName: displayName, bio: bio, address: address))
             onComplete()
         } catch {
             errorMessage = error.localizedDescription

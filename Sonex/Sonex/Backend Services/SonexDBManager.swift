@@ -22,19 +22,81 @@ struct UserProfilePayload: Encodable {
     }
 }
 
+/// Fields to change on the signed-in user's profile.
+///
+/// A nil field is left unchanged. To clear a field (e.g. an emptied bio),
+/// name it in `clearedFields`; it's then sent as an explicit `null` (BUG-03).
+/// Only these columns are client-writable (`20261116000700_bug03_users_update`).
 struct ProfileUpdatePayload: Codable {
     var username: String?
     var displayName: String?
     var avatarUrl: String?
     var bio: String?
     var address: String?
+    var clearedFields: Set<CodingKeys> = []
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, Codable {
         case username
         case displayName = "display_name"
         case avatarUrl  = "avatar_url"
         case bio
         case address
+    }
+
+    init(username: String? = nil, displayName: String? = nil, avatarUrl: String? = nil,
+         bio: String? = nil, address: String? = nil, clearedFields: Set<CodingKeys> = []) {
+        self.username = username
+        self.displayName = displayName
+        self.avatarUrl = avatarUrl
+        self.bio = bio
+        self.address = address
+        self.clearedFields = clearedFields
+    }
+
+    /// Builds a payload from an edit form: empty text clears the field.
+    static func fromForm(username: String, displayName: String, bio: String, address: String) -> ProfileUpdatePayload {
+        func value(_ text: String, _ key: CodingKeys, into cleared: inout Set<CodingKeys>) -> String? {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { cleared.insert(key); return nil }
+            return trimmed
+        }
+        var cleared: Set<CodingKeys> = []
+        let name = value(displayName, .displayName, into: &cleared)
+        let bioValue = value(bio, .bio, into: &cleared)
+        let addressValue = value(address, .address, into: &cleared)
+        return ProfileUpdatePayload(
+            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+            displayName: name, bio: bioValue, address: addressValue, clearedFields: cleared)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        func put(_ value: String?, _ key: CodingKeys) throws {
+            if let value { try c.encode(value, forKey: key) }
+            else if clearedFields.contains(key) { try c.encodeNil(forKey: key) }
+        }
+        try put(username, .username)
+        try put(displayName, .displayName)
+        try put(avatarUrl, .avatarUrl)
+        try put(bio, .bio)
+        try put(address, .address)
+    }
+
+    /// Decodes a queued offline update; an explicit `null` means "clear".
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        var cleared: Set<CodingKeys> = []
+        func get(_ key: CodingKeys) throws -> String? {
+            guard c.contains(key) else { return nil }
+            if try c.decodeNil(forKey: key) { cleared.insert(key); return nil }
+            return try c.decode(String.self, forKey: key)
+        }
+        username = try get(.username)
+        displayName = try get(.displayName)
+        avatarUrl = try get(.avatarUrl)
+        bio = try get(.bio)
+        address = try get(.address)
+        clearedFields = cleared
     }
 }
 
@@ -1050,6 +1112,9 @@ extension SonexDBManager {
                 if let address = fields.address {
                     cachedProfile.address = address
                 }
+                if fields.clearedFields.contains(.displayName) { cachedProfile.displayName = nil }
+                if fields.clearedFields.contains(.bio) { cachedProfile.bio = nil }
+                if fields.clearedFields.contains(.address) { cachedProfile.address = nil }
                 await updateUserProfileCache(cachedProfile)
             }
         }
@@ -1058,18 +1123,14 @@ extension SonexDBManager {
     private func updateProfileOnServer(_ fields: ProfileUpdatePayload) async throws {
         guard let uid = userID else { throw SonexDBError.notAuthenticated }
         
-        // Perform the update operation
-        try await supabase
-            .from("users")
-            .update(fields)
-            .eq("user_id", value: uid)
-            .execute()
-        
-        // Fetch the updated profile separately to update cache
+        // Update and read the row back in one call. RLS turns a not-allowed
+        // update into "0 rows" rather than an error, which used to look like
+        // a successful save (BUG-03) — .single() makes that an error instead.
         let updatedProfile: SonexUser = try await supabase
             .from("users")
-            .select()
+            .update(fields, returning: .representation)
             .eq("user_id", value: uid)
+            .select()
             .single()
             .execute()
             .value
@@ -1245,6 +1306,7 @@ extension SonexDBManager {
                 cacheManager.addPendingOperation(operation)
             }
             
+            notifyProfileStatsChanged()
             return optimisticCrate
         }
         
@@ -1268,6 +1330,7 @@ extension SonexDBManager {
         
         // Invalidate cache when a new crate is created
         await clearCratesCache()
+        notifyProfileStatsChanged()
         
         return newCrate
     }
@@ -1312,6 +1375,7 @@ extension SonexDBManager {
             
             // Invalidate cache when a crate is deleted
             await clearCratesCache()
+            notifyProfileStatsChanged()
             
             print("🗑️ [deleteCrate] Crate deletion completed successfully")
             
@@ -1803,46 +1867,34 @@ extension SonexDBManager {
             )
         }
         
-        print("🌐 [fetchUserStats] Online - fetching comprehensive stats")
-        
+        let sonexUserId = try await getCurrentSonexUserId()
+        return try await loadUserStats(userId: sonexUserId, recordsCount: { try await self.fetchTotalUserRecords() })
+    }
+
+    /// Shared stats loader for any user. "Exchanges" counts completed swaps only.
+    private func loadUserStats(userId: String, recordsCount: () async throws -> Int) async throws -> UserStats {
+        async let crates    = fetchCratesCount(userId: userId)
+        async let following = fetchFollowingCount(userId: userId)
+        async let followers = fetchFollowersCount(userId: userId)
+        async let exchanges = fetchExchangesCount(userId: userId)
+        let records = try await recordsCount()
+
         do {
-            let sonexUserId = try await getCurrentSonexUserId()
-            print("👤 [fetchUserStats] Sonex user ID: \(sonexUserId)")
-            
-            // Fetch all stats concurrently for better performance
-            async let cratesTask = fetchCratesCount(userId: sonexUserId)
-            async let followingTask = fetchFollowingCount(userId: sonexUserId)
-            async let followersTask = fetchFollowersCount(userId: sonexUserId)
-            async let exchangesTask = fetchExchangesCount(userId: sonexUserId)
-            async let recordsTask = fetchTotalUserRecords()
-            
-            let (cratesCount, followingCount, followersCount, exchangesCount, recordsCount) = try await (
-                cratesTask, followingTask, followersTask, exchangesTask, recordsTask
+            return try await UserStats(
+                cratesCount: crates,
+                followingCount: following,
+                followersCount: followers,
+                exchangesCount: exchanges,
+                totalRecordsCount: records
             )
-            
-            let stats = UserStats(
-                cratesCount: cratesCount,
-                followingCount: followingCount,
-                followersCount: followersCount,
-                exchangesCount: exchangesCount,
-                totalRecordsCount: recordsCount
-            )
-            
-            print("✅ [fetchUserStats] Successfully fetched user stats:")
-            print("   - Crates: \(stats.cratesCount)")
-            print("   - Following: \(stats.followingCount)")
-            print("   - Followers: \(stats.followersCount)")
-            print("   - Exchanges: \(stats.exchangesCount)")
-            print("   - Total Records: \(stats.totalRecordsCount)")
-            
-            return stats
-            
         } catch {
-            print("❌ [fetchUserStats] Failed to fetch user stats: \(error)")
+            #if DEBUG
+            print("❌ [loadUserStats] Failed to fetch stats: \(error)")
+            #endif
             throw error
         }
     }
-    
+
     /// Fetches the count of crates for a specific user
     private func fetchCratesCount(userId: String) async throws -> Int {
         let result: [CountResult] = try await supabase
@@ -2291,32 +2343,9 @@ extension SonexDBManager {
             throw SonexDBError.noNetworkConnection
         }
         
-        do {
-            async let cratesCount = fetchCratesCount(userId: userId)
-            async let followingCount = fetchFollowingCount(userId: userId)
-            async let followersCount = fetchFollowersCount(userId: userId)
-            async let exchangesCount = fetchExchangesCount(userId: userId)
-            async let totalRecordsCount = fetchTotalRecordsForUser(userId)
-            
-            let (crates, following, followers, exchanges, totalRecords) = try await (cratesCount, followingCount, followersCount, exchangesCount, totalRecordsCount)
-            
-            let userStats = UserStats(
-                cratesCount: crates,
-                followingCount: following,
-                followersCount: followers,
-                exchangesCount: exchanges,
-                totalRecordsCount: totalRecords
-            )
-            
-            print("✅ [fetchUserStats] Successfully fetched stats for user")
-            return userStats
-            
-        } catch {
-            print("❌ [fetchUserStats] Failed to fetch user stats: \(error)")
-            throw error
-        }
+        return try await loadUserStats(userId: userId, recordsCount: { try await self.fetchTotalRecordsForUser(userId) })
     }
-    
+
     /// Follows a user (creates a friendship relationship)
     func followUser(userId: String) async throws {
         print("➕ [followUser] Starting to follow user: \(userId)")
@@ -2355,6 +2384,7 @@ extension SonexDBManager {
                         .eq("id", value: existing.id.uuidString)
                         .execute()
                     print("✅ [followUser] Updated declined friendship to following")
+                    notifyProfileStatsChanged(followGraphChanged: true, otherUserId: userId)
                 }
                 return
             }
@@ -2378,6 +2408,7 @@ extension SonexDBManager {
                 .execute()
             
             print("✅ [followUser] Successfully created follow relationship")
+            notifyProfileStatsChanged(followGraphChanged: true, otherUserId: userId)
             
         } catch {
             print("❌ [followUser] Failed to follow user: \(error)")
@@ -2412,6 +2443,7 @@ extension SonexDBManager {
                 .execute()
             
             print("✅ [unfollowUser] Successfully unfollowed user")
+            notifyProfileStatsChanged(followGraphChanged: true, otherUserId: userId)
             
         } catch {
             print("❌ [unfollowUser] Failed to unfollow user: \(error)")
@@ -3927,6 +3959,11 @@ extension SonexDBManager {
                 cacheManager.addPendingOperation(operation)
                 print("⏳ [deleteVinyl] Queued deletion operation for sync when online")
             }
+            // Hide it right away; the server delete runs on the next sync.
+            for (crateId, entries) in _cachedVinylEntries {
+                _cachedVinylEntries[crateId] = entries.filter { $0.id != entryId }
+            }
+            notifyCollectionChanged(vinylId: entryId)
             return
         }
         
@@ -3948,15 +3985,27 @@ extension SonexDBManager {
             let vinyl = vinylEntries.first
             print("📀 [deleteVinyl] Found vinyl entry: \(vinyl?.title ?? "Unknown")")
             
-            // Delete the vinyl entry (this will cascade delete vinyl_crates relationships)
-            try await supabase
+            // Delete the vinyl entry (cascades to its vinyl_crates links).
+            // Ask for the deleted row back: RLS turns a not-allowed delete into
+            // "0 rows" rather than an error, which used to look like success (BUG-14).
+            struct DeletedRow: Decodable { let id: String }
+            let deleted: [DeletedRow] = try await supabase
                 .from("vinyl_entries")
-                .delete()
+                .delete(returning: .representation)
                 .eq("id", value: entryId)
                 .eq("owner_id", value: sonexUserId)
+                .select("id")
                 .execute()
+                .value
+            guard !deleted.isEmpty else { throw SonexDBError.recordNotDeleted }
             
             print("✅ [deleteVinyl] Successfully deleted vinyl entry from database")
+
+            // Every crate list, crate count and record total may include it.
+            await clearAllVinylEntriesCache()
+            await clearCratesCache()
+            await clearTotalRecordsCache()
+            notifyCollectionChanged(vinylId: entryId)
             
             // Clean up cover art from storage if it exists and is a Supabase URL
             if let coverArtUrl = vinyl?.coverArtUrl,
@@ -4907,9 +4956,11 @@ enum SonexDBError: LocalizedError {
     case noNetworkConnection
     case externalServiceError(String)
     case imageProcessingError(String)
+    case recordNotDeleted
 
     var errorDescription: String? {
         switch self {
+        case .recordNotDeleted:     return "This record couldn't be deleted. It may already be gone, or it isn't in your collection."
         case .notAuthenticated:     return "No active session. Please sign in."
         case .unsortedCrateMissing: return "Default crate could not be found or created."
         case .noNetworkConnection:  return "No network connection. Please check your internet and try again."
