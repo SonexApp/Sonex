@@ -240,7 +240,7 @@ class ImageCacheManager {
     // MARK: - Private Methods
     
     private func downloadAndCacheImage(url: String) async throws -> UIImage? {
-        guard let imageURL = URL(string: url) else {
+        guard let imageURL = CoverArtURL.display(url) else {
             throw NSError(domain: "ImageCache", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"])
         }
         

@@ -175,7 +175,7 @@ struct AlbumDetailsView: View {
     private var albumArtworkSection: some View {
         VStack(spacing: 16) {
             ZStack(alignment: .topTrailing) {
-                AsyncImage(url: URL(string: vinyl.coverArtUrl ?? "")) { image in
+                AsyncImage(url: CoverArtURL.display(vinyl.coverArtUrl)) { image in
                     image
                         .resizable()
                         .aspectRatio(contentMode: .fill)
@@ -1351,7 +1351,10 @@ struct AlbumDetailsView: View {
 
     /// Opens the registration flow with this wishlist album filled in.
     private func startWishlistToCollection() {
-        let data = VinylRegistrationData()
+        // Fill the existing object: replacing it right before presenting left
+        // the sheet holding the old, empty one (seen in the simulator, Nov 19).
+        let data = collectionRegistration
+        data.reset()
         data.title = vinyl.title
         data.artist = vinyl.artist
         data.label = vinyl.label ?? ""
@@ -1361,7 +1364,6 @@ struct AlbumDetailsView: View {
         data.barcode = vinyl.barcode ?? ""
         data.catalogNumber = vinyl.catalogNumber ?? ""
         data.isWishlist = false
-        collectionRegistration = data
         showingCollectionRegistration = true
     }
 

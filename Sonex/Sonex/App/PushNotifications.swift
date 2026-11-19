@@ -20,9 +20,12 @@ import UserNotifications
 import SonexShared
 
 final class SonexAppDelegate: NSObject, UIApplicationDelegate {
+    /// Retained here: UNUserNotificationCenter holds its delegate weakly.
+    private let notificationDelegate = NotificationDelegate()
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
-        UNUserNotificationCenter.current().delegate = PushNotifications.shared
+        UNUserNotificationCenter.current().delegate = notificationDelegate
         return true
     }
 
@@ -93,19 +96,33 @@ final class PushNotifications: NSObject {
     }
 }
 
-extension PushNotifications: UNUserNotificationCenterDelegate {
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            willPresent notification: UNNotification) async -> UNNotificationPresentationOptions {
+/// Receives notification callbacks. Deliberately *not* main-actor isolated:
+/// iOS calls these on a background queue, and with the module's default
+/// MainActor isolation a main-actor conformance trapped on the isolation check
+/// when a notification was tapped (device test, Nov 19). It reads only the
+/// payload here and hops to the main thread for anything app-side.
+nonisolated final class NotificationDelegate: NSObject, UNUserNotificationCenterDelegate {
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let exchangeId = notification.request.content.userInfo["exchange_id"] as? String
-        let isOnScreen = await MainActor.run { exchangeId != nil && exchangeId == PushNotifications.shared.visibleExchangeId }
-        return isOnScreen ? [] : [.banner, .list, .sound]
+        DispatchQueue.main.async {
+            let onScreen = MainActor.assumeIsolated {
+                exchangeId != nil && exchangeId == PushNotifications.shared.visibleExchangeId
+            }
+            completionHandler(onScreen ? [] : [.banner, .list, .sound])
+        }
     }
 
-    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
-                                            didReceive response: UNNotificationResponse) async {
+    func userNotificationCenter(_ center: UNUserNotificationCenter,
+                                didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
         let type = response.notification.request.content.userInfo["type"] as? String
-        await MainActor.run {
-            PushNotifications.shared.pendingDestination = (type == "post") ? .discover : .exchange
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated {
+                PushNotifications.shared.pendingDestination = (type == "post") ? .discover : .exchange
+            }
+            completionHandler()
         }
     }
 }

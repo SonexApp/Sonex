@@ -103,6 +103,11 @@ struct CollectionListView: View {
                             .onChange(of: searchText) {
                                 performSearchWithDebounce()
                             }
+                            // A search typed before the crates finished loading
+                            // found nothing; run it again once they arrive.
+                            .onChange(of: crates.map(\.id)) {
+                                if !searchText.isEmpty { performSearchWithDebounce() }
+                            }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)

@@ -637,10 +637,19 @@ struct ActiveExchangeView: View {
             }
 
         case .accepted:
-            // Either side completes it at the meetup (D-24: no separate confirm step).
+            // The buyer completes it at the meetup once they have the record
+            // (D-24: no confirm step; owner, Nov 19: buyer only, so a seller
+            // can't mark a sale done without handing it over).
             HStack(spacing: 10) {
-                CompleteButton { vm.showingCompleteConfirmation = true }
-                RejectButton   { vm.showingRejectConfirmation = true }
+                if vm.isBuyer {
+                    CompleteButton { vm.showingCompleteConfirmation = true }
+                } else {
+                    Text("At the meetup, the buyer marks this complete once they have the record.")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.white.opacity(0.6))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                RejectButton { vm.showingRejectConfirmation = true }
             }
 
         case .completed, .rejected, .cancelled:
