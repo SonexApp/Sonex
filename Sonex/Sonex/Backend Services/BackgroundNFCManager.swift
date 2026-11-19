@@ -37,10 +37,7 @@ class BackgroundNFCManager: NSObject, ObservableObject {
         print("🏷️ App launched from NFC tag with URL: \(url)")
         
         // Extract tag hash from URL if it's a Sonex URL
-        if url.scheme == "sonex",
-           url.host == "album",
-           url.pathComponents.count == 2 {
-            let tagHash = url.pathComponents[1]
+        if let tagHash = SpinTag.tagId(from: url) {
             lastBackgroundTagHash = tagHash
             
             // Send notification that we received a background NFC tag

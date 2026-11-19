@@ -32,6 +32,12 @@ struct RecordSearchView: View {
             resultsSection
         }
         .onAppear {
+            // Seeded from a wishlist album (SNX-64): search for it right away.
+            if query.isEmpty, !registrationData.title.isEmpty {
+                query = registrationData.artist.isEmpty
+                    ? registrationData.title
+                    : "\(registrationData.artist) - \(registrationData.title)"
+            }
             isQueryFocused = true
         }
         .task {

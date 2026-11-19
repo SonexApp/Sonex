@@ -436,7 +436,7 @@ struct ConfirmationView: View {
         Task {
             do {
                 // Write the Sonex URL to the NFC tag
-                let sonexURL = "sonex://album/\(tagHash)"
+                let sonexURL = SpinTag.url(for: tagHash)
                 try await nfcManager.writeURL(sonexURL, to: tagHash)
                 
                 await MainActor.run {

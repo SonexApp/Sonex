@@ -787,6 +787,13 @@ struct FollowingOverlayView: View {
     @State private var followingStates: [String: Bool] = [:]  // Track follow state for each user
     
     var body: some View {
+        content.errorAlert($actionError)
+    }
+
+    /// Follow / unfollow failures (REQ-18).
+    @State private var actionError: String?
+
+    private var content: some View {
         NavigationView {
             ZStack {
                 Color.sonexCharcoal.ignoresSafeArea()
@@ -1167,8 +1174,7 @@ struct FollowingOverlayView: View {
             await updateFollowingUserIds()
 
         } catch {
-            print("Error toggling follow: \(error)")
-            // TODO: Show error alert to user
+            actionError = error.localizedDescription
         }
     }
     
@@ -1239,6 +1245,13 @@ struct FollowersOverlayView: View {
     @State private var errorMessage: String?
     
     var body: some View {
+        content.errorAlert($actionError)
+    }
+
+    /// Follow / unfollow failures (REQ-18).
+    @State private var actionError: String?
+
+    private var content: some View {
         NavigationView {
             ZStack {
                 Color.sonexCharcoal.ignoresSafeArea()
@@ -1501,8 +1514,7 @@ struct FollowersOverlayView: View {
             await loadFollowers()
 
         } catch {
-            print("Error following user: \(error)")
-            // TODO: Show error alert to user
+            actionError = error.localizedDescription
         }
     }
     
@@ -1516,8 +1528,7 @@ struct FollowersOverlayView: View {
             await loadFollowers()
 
         } catch {
-            print("Error unfollowing user: \(error)")
-            // TODO: Show error alert to user
+            actionError = error.localizedDescription
         }
     }
 }
@@ -1731,7 +1742,7 @@ struct EditProfileView: View {
     @State private var username: String
     @State private var displayName: String
     @State private var bio: String
-    @State private var address: String
+    @State private var neighborhood: String
     @State private var isLoading = false
     @State private var errorMessage: String?
     
@@ -1741,7 +1752,7 @@ struct EditProfileView: View {
         self._username = State(initialValue: userProfile.username)
         self._displayName = State(initialValue: userProfile.displayName ?? "")
         self._bio = State(initialValue: userProfile.bio ?? "")
-        self._address = State(initialValue: userProfile.address ?? "")
+        self._neighborhood = State(initialValue: userProfile.neighborhood ?? "")
     }
     
     var body: some View {
@@ -1788,13 +1799,16 @@ struct EditProfileView: View {
                         }
                         
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Address")
+                            Text("Neighborhood (Optional)")
                                 .font(.headline)
                                 .foregroundStyle(.white)
                             
-                            TextField("Enter your address", text: $address)
+                            TextField("e.g. Bushwick", text: $neighborhood)
                                 .sonexFieldStyle()
-                                .textContentType(.fullStreetAddress)
+                                .textContentType(.sublocality)
+                                .onChange(of: neighborhood) { _, new in
+                                    if new.count > 60 { neighborhood = String(new.prefix(60)) }
+                                }
                         }
                         
                         VStack(alignment: .leading, spacing: 8) {
@@ -1862,7 +1876,7 @@ struct EditProfileView: View {
         do {
             // Emptied fields are cleared on the server, not ignored (BUG-03).
             try await dbManager.updateProfile(.fromForm(
-                username: username, displayName: displayName, bio: bio, address: address))
+                username: username, displayName: displayName, bio: bio, neighborhood: neighborhood))
             onComplete()
         } catch {
             errorMessage = error.localizedDescription
@@ -1982,7 +1996,7 @@ struct ProfileCreationView: View {
     @State private var username = ""
     @State private var displayName = ""
     @State private var bio = ""
-    @State private var address = ""
+    @State private var neighborhood = ""
     @State private var isLoading = false
     @State private var errorMessage: String?
     
@@ -2057,15 +2071,18 @@ struct ProfileCreationView: View {
                         }
                         
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Address (Optional)")
+                            Text("Neighborhood (Optional)")
                                 .font(.headline)
                                 .foregroundStyle(.white)
                             
-                            TextField("Enter your address", text: $address)
+                            TextField("e.g. Bushwick", text: $neighborhood)
                                 .sonexFieldStyle()
-                                .textContentType(.fullStreetAddress)
+                                .textContentType(.sublocality)
+                                .onChange(of: neighborhood) { _, new in
+                                    if new.count > 60 { neighborhood = String(new.prefix(60)) }
+                                }
                             
-                            Text("Help others find you for local music events")
+                            Text("Shown on your profile. Never enter a street address.")
                                 .font(.caption)
                                 .foregroundStyle(.white.opacity(0.5))
                         }
@@ -2122,25 +2139,25 @@ struct ProfileCreationView: View {
         let trimmedUsername = username.trim()
         let trimmedDisplayName = displayName.trim().isEmpty ? nil : displayName.trim()
         let trimmedBio = bio.trim().isEmpty ? nil : bio.trim()
-        let trimmedAddress = address.trim().isEmpty ? nil : address.trim()
+        let trimmedNeighborhood = neighborhood.trim().isEmpty ? nil : neighborhood.trim()
         
         do {
-            // First create the user profile with username, display name, bio, and address
+            // First create the user profile with username, display name, bio, and neighborhood
             _ = try await dbManager.createUserProfile(
                 username: trimmedUsername,
                 displayName: trimmedDisplayName,
                 bio: trimmedBio,
-                address: trimmedAddress
+                neighborhood: trimmedNeighborhood
             )
             
-            // If bio or address is provided, update the profile to include them
-            if trimmedBio != nil || trimmedAddress != nil {
+            // If bio or neighborhood is provided, update the profile to include them
+            if trimmedBio != nil || trimmedNeighborhood != nil {
                 let updatePayload = ProfileUpdatePayload(
                     username: nil,
                     displayName: nil,
                     avatarUrl: nil,
                     bio: trimmedBio,
-                    address: trimmedAddress
+                    neighborhood: trimmedNeighborhood
                 )
                 try await dbManager.updateProfile(updatePayload)
             }
@@ -2221,7 +2238,7 @@ struct DiscoverPostPreviewCard: View {
                         .lineLimit(3)
                 }
                 
-                if let address = post.address {
+                if let address = post.visibleAddress {
                     HStack(spacing: 4) {
                         Image(systemName: "location")
                             .font(.caption2)
@@ -2351,7 +2368,7 @@ struct DiscoverPostRSVPCard: View {
                         .lineLimit(3)
                 }
                 
-                if let address = postWithRSVP.post.address {
+                if let address = postWithRSVP.post.visibleAddress {
                     HStack(spacing: 4) {
                         Image(systemName: "location")
                             .font(.caption2)
@@ -2430,7 +2447,7 @@ struct EditDiscoverPostView: View {
                                 .foregroundStyle(.white)
                         }
                         
-                        if let address = post.address {
+                        if let address = post.visibleAddress {
                             HStack(spacing: 4) {
                                 Image(systemName: "location")
                                     .font(.caption)

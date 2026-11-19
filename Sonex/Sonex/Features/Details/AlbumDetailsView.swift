@@ -38,6 +38,15 @@ struct AlbumDetailsView: View {
     @State private var showingDeleteConfirmation = false
     @State private var isDeletingRecord = false
     @State private var deleteError: String?
+    /// Any other failed action on this screen (REQ-18).
+    @State private var actionError: String?
+    // Spin Tag add / remove (SNX-65)
+    @State private var nfcManager = NFCManager()
+    @State private var isLinkingTag = false
+    @State private var showingRemoveTagConfirmation = false
+    // Wishlist → collection (SNX-64)
+    @State private var collectionRegistration = VinylRegistrationData()
+    @State private var showingCollectionRegistration = false
     @Environment(\.dismiss) private var dismiss
     @Environment(TabRouter.self) private var tabRouter
     
@@ -124,12 +133,21 @@ struct AlbumDetailsView: View {
         } message: {
             Text(deleteError ?? "")
         }
-        .alert("Upload Error", isPresented: .constant(uploadError != nil)) {
-            Button("OK") {
-                uploadError = nil
-            }
+        .errorAlert($uploadError, title: "Upload Error")
+        .errorAlert($actionError)
+        .confirmationDialog("Remove this Spin Tag?", isPresented: $showingRemoveTagConfirmation,
+                            titleVisibility: .visible) {
+            Button("Remove Tag", role: .destructive) { Task { await removeSpinTag() } }
+            Button("Cancel", role: .cancel) {}
         } message: {
-            Text(uploadError ?? "")
+            Text("The record stays in your collection. Tapping the tag won't open it anymore until you link a tag again.")
+        }
+        .sheet(isPresented: $showingCollectionRegistration, onDismiss: finishWishlistToCollection) {
+            VinylRegistrationFlowView(
+                registrationData: collectionRegistration,
+                onComplete: { _ in showingCollectionRegistration = false },
+                onCancel: { showingCollectionRegistration = false }
+            )
         }
         .onAppear() {
             tabRouter.hideDock()
@@ -530,9 +548,7 @@ struct AlbumDetailsView: View {
                     
                     if isInWishlistCrate {
                         // Special call to action for wishlist items
-                        Button(action: {
-                            // TODO: Implement "add to collection" functionality
-                        }) {
+                        Button(action: startWishlistToCollection) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("BOUGHT THIS ALBUM?")
@@ -565,7 +581,7 @@ struct AlbumDetailsView: View {
                             }
                             Spacer()
                             Button("Remove") {
-                                // TODO: Implement tag removal
+                                showingRemoveTagConfirmation = true
                             }
                             .font(.caption)
                             .fontWeight(.medium)
@@ -575,9 +591,7 @@ struct AlbumDetailsView: View {
                         .padding(.vertical, 12)
                         .background(Color.white.opacity(0.1))
                     } else {
-                        Button(action: {
-                            // TODO: Implement tag addition
-                        }) {
+                        Button(action: { Task { await addSpinTag() } }) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("NFC TAG")
@@ -589,10 +603,14 @@ struct AlbumDetailsView: View {
                                         .foregroundStyle(.white)
                                 }
                                 Spacer()
-                                Text("+ Add Tag")
-                                    .font(.caption)
-                                    .fontWeight(.medium)
-                                    .foregroundColor(Color.sonexAmber)
+                                if isLinkingTag {
+                                    ProgressView().tint(Color.sonexAmber)
+                                } else {
+                                    Text("+ Add Tag")
+                                        .font(.caption)
+                                        .fontWeight(.medium)
+                                        .foregroundColor(Color.sonexAmber)
+                                }
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
@@ -1043,7 +1061,7 @@ struct AlbumDetailsView: View {
             let wishlistEntry = try await dbManager.registerVinyl(
                 title: vinyl.title,
                 artist: vinyl.artist,
-                discogsId: vinyl.discogsId,
+                musicBrainzReleaseId: vinyl.musicBrainzReleaseId,
                 nfcTagHash: nil, // No NFC tag for wishlist items
                 label: vinyl.label,
                 year: vinyl.year,
@@ -1077,8 +1095,7 @@ struct AlbumDetailsView: View {
             }
             
         } catch {
-            print("Failed to add to wishlist: \(error)")
-            // TODO: Show error alert to user
+            await MainActor.run { actionError = error.localizedDescription }
         }
     }
     
@@ -1145,7 +1162,7 @@ struct AlbumDetailsView: View {
                 vinyl = VinylEntry(
                     id: vinyl.id,
                     ownerId: vinyl.ownerId,
-                    discogsId: vinyl.discogsId,
+                    musicBrainzReleaseId: vinyl.musicBrainzReleaseId,
                     nfcTagHash: vinyl.nfcTagHash,
                     title: vinyl.title,
                     artist: vinyl.artist,
@@ -1229,7 +1246,7 @@ struct AlbumDetailsView: View {
             vinyl = VinylEntry(
                 id: vinyl.id,
                 ownerId: vinyl.ownerId,
-                discogsId: vinyl.discogsId,
+                musicBrainzReleaseId: vinyl.musicBrainzReleaseId,
                 nfcTagHash: vinyl.nfcTagHash,
                 title: vinyl.title,
                 artist: vinyl.artist,
@@ -1254,8 +1271,7 @@ struct AlbumDetailsView: View {
             
             showingLocationEditor = false
         } catch {
-            print("Failed to update location note: \(error)")
-            // Handle error - could show an alert or toast
+            actionError = error.localizedDescription
         }
         
         isUpdatingLocation = false
@@ -1266,48 +1282,13 @@ struct AlbumDetailsView: View {
         
         isUpdatingGradeNotes = true
         
-        // TODO: Implement updateVinylGradeNotes in SonexDBManager
-        // For now, just update the local object
         do {
-            let notesToSave = newGradeNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-            let finalNotes = notesToSave.isEmpty ? nil : notesToSave
-            
-            // TODO: Replace with actual database update
-            // try await dbManager.updateVinylGradeNotes(
-            //     entryId: vinyl.id,
-            //     gradeNotes: finalNotes
-            // )
-            
-            // Update the local vinyl object
-            vinyl = VinylEntry(
-                id: vinyl.id,
-                ownerId: vinyl.ownerId,
-                discogsId: vinyl.discogsId,
-                nfcTagHash: vinyl.nfcTagHash,
-                title: vinyl.title,
-                artist: vinyl.artist,
-                label: vinyl.label,
-                year: vinyl.year,
-                pressing: vinyl.pressing,
-                format: vinyl.format,
-                mediaGrade: vinyl.mediaGrade,
-                gradeNotes: finalNotes,
-                coverArtUrl: vinyl.coverArtUrl,
-                forSale: vinyl.forSale,
-                askingPrice: vinyl.askingPrice,
-                createdAt: vinyl.createdAt,
-                catalogNumber: vinyl.catalogNumber,
-                matrixCode: vinyl.matrixCode,
-                barcode: vinyl.barcode,
-                releaseEdition: vinyl.releaseEdition,
-                editionNotes: vinyl.editionNotes,
-                sleeveGrade: vinyl.sleeveGrade,
-                locationNote: vinyl.locationNote
-            )
-            
+            try await dbManager.updateVinylField(entryId: vinyl.id, .gradeNotes, to: newGradeNotes)
+            let trimmed = newGradeNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+            vinyl.gradeNotes = trimmed.isEmpty ? nil : trimmed
             showingGradeNotesEditor = false
         } catch {
-            print("Failed to update grade notes: \(error)")
+            actionError = error.localizedDescription
         }
         
         isUpdatingGradeNotes = false
@@ -1318,53 +1299,87 @@ struct AlbumDetailsView: View {
         
         isUpdatingEditionNotes = true
         
-        // TODO: Implement updateVinylEditionNotes in SonexDBManager
-        // For now, just update the local object
         do {
-            let notesToSave = newEditionNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-            let finalNotes = notesToSave.isEmpty ? nil : notesToSave
-            
-            // TODO: Replace with actual database update
-            // try await dbManager.updateVinylEditionNotes(
-            //     entryId: vinyl.id,
-            //     editionNotes: finalNotes
-            // )
-            
-            // Update the local vinyl object
-            vinyl = VinylEntry(
-                id: vinyl.id,
-                ownerId: vinyl.ownerId,
-                discogsId: vinyl.discogsId,
-                nfcTagHash: vinyl.nfcTagHash,
-                title: vinyl.title,
-                artist: vinyl.artist,
-                label: vinyl.label,
-                year: vinyl.year,
-                pressing: vinyl.pressing,
-                format: vinyl.format,
-                mediaGrade: vinyl.mediaGrade,
-                gradeNotes: vinyl.gradeNotes,
-                coverArtUrl: vinyl.coverArtUrl,
-                forSale: vinyl.forSale,
-                askingPrice: vinyl.askingPrice,
-                createdAt: vinyl.createdAt,
-                catalogNumber: vinyl.catalogNumber,
-                matrixCode: vinyl.matrixCode,
-                barcode: vinyl.barcode,
-                releaseEdition: vinyl.releaseEdition,
-                editionNotes: finalNotes,
-                sleeveGrade: vinyl.sleeveGrade,
-                locationNote: vinyl.locationNote
-            )
-            
+            try await dbManager.updateVinylField(entryId: vinyl.id, .editionNotes, to: newEditionNotes)
+            let trimmed = newEditionNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+            vinyl.editionNotes = trimmed.isEmpty ? nil : trimmed
             showingEditionNotesEditor = false
         } catch {
-            print("Failed to update edition notes: \(error)")
+            actionError = error.localizedDescription
         }
         
         isUpdatingEditionNotes = false
     }
     
+    // MARK: - Spin Tag (SNX-65)
+
+    /// Scan → make sure the tag isn't linked elsewhere → write this record's
+    /// tag URL → save the link. The tag is written before the link is saved,
+    /// so a failed write never leaves the record pointing at a blank tag.
+    private func addSpinTag() async {
+        guard shouldShowOwnerControls, !isLinkingTag else { return }
+        isLinkingTag = true
+        defer { isLinkingTag = false }
+        do {
+            let tagId = try await nfcManager.scanTagId()
+            if let linked = try await dbManager.checkNFCTagRegistration(tagHash: tagId), linked.id != vinyl.id {
+                throw SonexDBError.tagAlreadyLinked
+            }
+            // iOS needs a moment between two NFC sessions.
+            try await Task.sleep(for: .milliseconds(800))
+            try await nfcManager.writeURL(SpinTag.url(for: tagId), to: tagId)
+            try await dbManager.updateVinylField(entryId: vinyl.id, .nfcTagHash, to: tagId)
+            vinyl.nfcTagHash = tagId
+        } catch NFCError.scanCancelled {
+            return
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func removeSpinTag() async {
+        guard shouldShowOwnerControls else { return }
+        do {
+            try await dbManager.updateVinylField(entryId: vinyl.id, .nfcTagHash, to: nil)
+            vinyl.nfcTagHash = nil
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    // MARK: - Wishlist → collection (SNX-64)
+
+    /// Opens the registration flow with this wishlist album filled in.
+    private func startWishlistToCollection() {
+        let data = VinylRegistrationData()
+        data.title = vinyl.title
+        data.artist = vinyl.artist
+        data.label = vinyl.label ?? ""
+        data.year = vinyl.year
+        data.coverArtUrl = vinyl.coverArtUrl
+        data.musicBrainzId = vinyl.musicBrainzReleaseId
+        data.barcode = vinyl.barcode ?? ""
+        data.catalogNumber = vinyl.catalogNumber ?? ""
+        data.isWishlist = false
+        collectionRegistration = data
+        showingCollectionRegistration = true
+    }
+
+    /// After the flow closes: once the new record is saved, the wishlist entry
+    /// is removed (never before, so cancelling keeps the wishlist intact).
+    private func finishWishlistToCollection() {
+        // If the user switched it back to "Wishlist" in the flow, keep the original.
+        guard let saved = collectionRegistration.registeredVinyl, !collectionRegistration.isWishlist else { return }
+        Task {
+            do {
+                try await dbManager.deleteVinyl(entryId: vinyl.id)
+                dismiss()
+            } catch {
+                actionError = "\(saved.title) was added to your collection, but it couldn't be removed from your wishlist: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func moveVinylToCrateById(_ newCrateId: String) async {
         guard shouldShowOwnerControls else { return }
         guard !isInWishlistCrate else {
@@ -1404,7 +1419,7 @@ struct AlbumDetailsView: View {
             vinyl = VinylEntry(
                 id: vinyl.id,
                 ownerId: vinyl.ownerId,
-                discogsId: vinyl.discogsId,
+                musicBrainzReleaseId: vinyl.musicBrainzReleaseId,
                 nfcTagHash: vinyl.nfcTagHash,
                 title: vinyl.title,
                 artist: vinyl.artist,
@@ -1448,7 +1463,7 @@ struct AlbumDetailsView: View {
             vinyl = VinylEntry(
                 id: vinyl.id,
                 ownerId: vinyl.ownerId,
-                discogsId: vinyl.discogsId,
+                musicBrainzReleaseId: vinyl.musicBrainzReleaseId,
                 nfcTagHash: vinyl.nfcTagHash,
                 title: vinyl.title,
                 artist: vinyl.artist,

@@ -195,3 +195,27 @@ public extension View {
             }
     }
 }
+
+// MARK: - Error alert (REQ-18 / SNX-21)
+
+/// The one way Sonex shows a failed action: a plain alert with the error's
+/// message. Bind it to an optional message; setting it shows the alert and
+/// dismissing clears it.
+///
+///     @State private var errorMessage: String?
+///     …
+///     .errorAlert($errorMessage)
+///     …
+///     catch { errorMessage = error.localizedDescription }
+public extension View {
+    func errorAlert(_ message: Binding<String?>, title: String = "Something went wrong") -> some View {
+        alert(title, isPresented: Binding(
+            get: { message.wrappedValue != nil },
+            set: { if !$0 { message.wrappedValue = nil } }
+        )) {
+            Button("OK", role: .cancel) { message.wrappedValue = nil }
+        } message: {
+            Text(message.wrappedValue ?? "")
+        }
+    }
+}

@@ -15,8 +15,9 @@ import Foundation
 
 public struct Exchange: Codable, Identifiable, Hashable {
     public let id: String
-    public let sellerId: String
-    public let buyerId: String
+    /// Nil only on completed rows whose user has since deleted their account (SNX-31).
+    public let sellerId: String?
+    public let buyerId: String?
     public let sellingId: String?   // nullable uuid — seller's record
     public let buyingId: String?    // nullable uuid — buyer's trade record; nil for cash-only
     public var status: ExchangeStatus
@@ -42,8 +43,8 @@ public struct Exchange: Codable, Identifiable, Hashable {
 
     public init(
         id: String,
-        sellerId: String,
-        buyerId: String,
+        sellerId: String?,
+        buyerId: String?,
         sellingId: String? = nil,
         buyingId: String? = nil,
         status: ExchangeStatus,
@@ -65,6 +66,15 @@ public struct Exchange: Codable, Identifiable, Hashable {
         self.updatedAt = updatedAt
         self.updatedBy = updatedBy
     }
+}
+
+// MARK: - ExchangeKind
+
+/// The three offer kinds (D-24). Stored on completed rows as `exchange_kind` (REQ-34).
+public enum ExchangeKind: String, Codable, Sendable {
+    case swap           = "swap"
+    case swapSweetener  = "swap_sweetener"
+    case cashSale       = "cash_sale"
 }
 
 // MARK: - SonexMessage
@@ -115,13 +125,15 @@ public struct SonexMessage: Codable, Identifiable {
 
 /// Actions accepted by `respond_to_exchange`.
 public enum ExchangeAction: String, Codable, Sendable {
-    case accept, reject, confirm
+    case accept, reject
 }
 
 /// Input limits shared by the offer and counter forms. Kept in step with the
 /// server checks in `validate_exchange_terms` and `messages_body_length`.
 public enum ExchangeLimits {
     public static let maxCash: Double = 100_000
+    /// Smallest cash-only offer (D-24 / Q-56). A sweetener on top of a record can be less.
+    public static let minCashOnly: Double = 2
     public static let maxMessageLength = 2000
 
     /// Parses a user-entered cash amount, rounded to cents.
@@ -150,12 +162,20 @@ public struct ExchangeTerms: Equatable, Sendable {
         self.init(sellingId: exchange.sellingId ?? "", buyingId: exchange.buyingId, offerAmt: exchange.offerAmt)
     }
 
-    /// Mirrors the server rule: the buyer must put up a record or cash.
+    /// Mirrors `validate_exchange_terms`: the buyer puts up a record, cash, or
+    /// both, and a cash-only offer is at least `ExchangeLimits.minCashOnly`.
     public var isValid: Bool {
-        !sellingId.isEmpty
+        let cash = offerAmt ?? 0
+        return !sellingId.isEmpty
             && sellingId != buyingId
-            && (buyingId != nil || (offerAmt ?? 0) > 0)
-            && (offerAmt ?? 0) >= 0
+            && cash >= 0
+            && (buyingId != nil ? true : cash >= ExchangeLimits.minCashOnly)
+    }
+
+    /// The D-24 kind these terms make.
+    public var kind: ExchangeKind {
+        if buyingId == nil { return .cashSale }
+        return (offerAmt ?? 0) > 0 ? .swapSweetener : .swap
     }
 }
 
@@ -204,17 +224,5 @@ public struct CompleteSwapRPCParams: Encodable, Sendable {
 
     public init(exchangeId: String) {
         p_exchange_id = exchangeId
-    }
-}
-
-public struct DeviceTokenPayload: Codable, Sendable {
-    public let user_id: String
-    public let apns_token: String
-    public let environment: String
-
-    public init(user_id: String, apns_token: String, environment: String) {
-        self.user_id = user_id
-        self.apns_token = apns_token
-        self.environment = environment
     }
 }

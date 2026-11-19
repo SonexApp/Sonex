@@ -281,7 +281,7 @@ struct PricingView: View {
                     title: registrationData.title,
                     artist: registrationData.artist,
                     crateId: targetCrateId,
-                    discogsId: registrationData.discogsId,
+                    musicBrainzReleaseId: registrationData.musicBrainzId,
                     nfcTagHash: registrationData.nfcTagHash,
                     label: registrationData.label.isEmpty ? nil : registrationData.label,
                     year: registrationData.year,

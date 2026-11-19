@@ -13,15 +13,34 @@ public enum FriendshipStatus: String, Codable, CaseIterable {
     case declined = "declined"
 }
 
-/// Exchange status enumeration
+/// Exchange status (D-24 / SCH-02). Mirrors `exchanges_status_check`.
+/// offer → counter ⇄ counter → accepted → completed at the meetup.
+/// `rejected` is a person declining; `cancelled` is a system closure
+/// (a record was exchanged elsewhere, a block, a deleted account).
 public enum ExchangeStatus: String, Codable, CaseIterable {
-    case pending   = "pending"
     case offer     = "offer"
     case counter   = "counter"
     case accepted  = "accepted"
-    case confirmed = "confirmed"
-    case swapped   = "swapped"
+    case completed = "completed"
     case rejected  = "rejected"
+    case cancelled = "cancelled"
+
+    /// Still in progress: shown under Active Exchanges.
+    public var isOpen: Bool { self == .offer || self == .counter || self == .accepted }
+
+    /// Awaiting the other side's accept / counter / decline.
+    public var isAwaitingResponse: Bool { self == .offer || self == .counter }
+
+    public var displayName: String {
+        switch self {
+        case .offer:     return "Offer"
+        case .counter:   return "Counter"
+        case .accepted:  return "Accepted"
+        case .completed: return "Completed"
+        case .rejected:  return "Declined"
+        case .cancelled: return "Closed"
+        }
+    }
 }
 
 /// Comprehensive statistics for a user's profile

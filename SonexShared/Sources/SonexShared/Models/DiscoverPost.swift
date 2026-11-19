@@ -17,9 +17,23 @@ public struct DiscoverPost: Codable, Identifiable, Equatable {
     public let longitude: Double?
     public let crateId: String?
     public let recordId: String?
+    /// Exact location of a crate drop / scouting post / collection sale. The
+    /// server returns it only to the author (and, for a collection sale, once
+    /// it starts); everyone else gets nil and a pin rounded to ~110 m (SNX-27).
+    public let privateLocation: PrivateLocation?
+
+    public struct PrivateLocation: Codable, Equatable {
+        public let address: String?
+        public let latitude: Double?
+        public let longitude: Double?
+    }
+
+    /// PostgREST select that embeds `privateLocation` (RLS decides who gets it).
+    public static let selectWithLocation = "*, discover_post_locations(address, latitude, longitude)"
 
     enum CodingKeys: String, CodingKey {
         case id, type, title, description, location, address, metadata, active, latitude, longitude
+        case privateLocation = "discover_post_locations"
         case authorId  = "author_id"
         case expiresAt = "expires_at"
         case createdAt = "created_at"
@@ -29,6 +43,18 @@ public struct DiscoverPost: Codable, Identifiable, Equatable {
 }
 
 
+
+// MARK: - Location the viewer may see
+
+extension DiscoverPost {
+    /// The address to show: the public one, or the exact one when the server
+    /// shared it with this viewer.
+    public var visibleAddress: String? { address ?? privateLocation?.address }
+
+    /// The most precise coordinate this viewer may see.
+    public var visibleLatitude: Double? { privateLocation?.latitude ?? latitude }
+    public var visibleLongitude: Double? { privateLocation?.longitude ?? longitude }
+}
 
 // MARK: - Venue details
 

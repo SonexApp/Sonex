@@ -11,14 +11,14 @@ struct UserProfilePayload: Encodable {
     var displayName: String?
     var user_id: String
     var bio: String?
-    var address: String?
+    var neighborhood: String?
 
     enum CodingKeys: String, CodingKey {
         case username
         case displayName = "display_name"
         case user_id = "user_id"
         case bio = "bio"
-        case address = "address"
+        case neighborhood = "neighborhood"
     }
 }
 
@@ -32,7 +32,7 @@ struct ProfileUpdatePayload: Codable {
     var displayName: String?
     var avatarUrl: String?
     var bio: String?
-    var address: String?
+    var neighborhood: String?
     var clearedFields: Set<CodingKeys> = []
 
     enum CodingKeys: String, CodingKey, Codable {
@@ -40,21 +40,21 @@ struct ProfileUpdatePayload: Codable {
         case displayName = "display_name"
         case avatarUrl  = "avatar_url"
         case bio
-        case address
+        case neighborhood
     }
 
     init(username: String? = nil, displayName: String? = nil, avatarUrl: String? = nil,
-         bio: String? = nil, address: String? = nil, clearedFields: Set<CodingKeys> = []) {
+         bio: String? = nil, neighborhood: String? = nil, clearedFields: Set<CodingKeys> = []) {
         self.username = username
         self.displayName = displayName
         self.avatarUrl = avatarUrl
         self.bio = bio
-        self.address = address
+        self.neighborhood = neighborhood
         self.clearedFields = clearedFields
     }
 
     /// Builds a payload from an edit form: empty text clears the field.
-    static func fromForm(username: String, displayName: String, bio: String, address: String) -> ProfileUpdatePayload {
+    static func fromForm(username: String, displayName: String, bio: String, neighborhood: String) -> ProfileUpdatePayload {
         func value(_ text: String, _ key: CodingKeys, into cleared: inout Set<CodingKeys>) -> String? {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { cleared.insert(key); return nil }
@@ -63,10 +63,10 @@ struct ProfileUpdatePayload: Codable {
         var cleared: Set<CodingKeys> = []
         let name = value(displayName, .displayName, into: &cleared)
         let bioValue = value(bio, .bio, into: &cleared)
-        let addressValue = value(address, .address, into: &cleared)
+        let neighborhoodValue = value(neighborhood, .neighborhood, into: &cleared)
         return ProfileUpdatePayload(
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-            displayName: name, bio: bioValue, address: addressValue, clearedFields: cleared)
+            displayName: name, bio: bioValue, neighborhood: neighborhoodValue, clearedFields: cleared)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -79,7 +79,7 @@ struct ProfileUpdatePayload: Codable {
         try put(displayName, .displayName)
         try put(avatarUrl, .avatarUrl)
         try put(bio, .bio)
-        try put(address, .address)
+        try put(neighborhood, .neighborhood)
     }
 
     /// Decodes a queued offline update; an explicit `null` means "clear".
@@ -95,7 +95,7 @@ struct ProfileUpdatePayload: Codable {
         displayName = try get(.displayName)
         avatarUrl = try get(.avatarUrl)
         bio = try get(.bio)
-        address = try get(.address)
+        neighborhood = try get(.neighborhood)
         clearedFields = cleared
     }
 }
@@ -104,7 +104,7 @@ struct VinylEntryPayload: Codable {
     var ownerId: String
     var title: String
     var artist: String
-    var discogsId: String?
+    var musicBrainzReleaseId: String?
     var nfcTagHash: String?
     var label: String?
     var year: Int?
@@ -126,7 +126,7 @@ struct VinylEntryPayload: Codable {
     enum CodingKeys: String, CodingKey {
         case ownerId      = "owner_id"
         case title, artist
-        case discogsId    = "discogs_id"
+        case musicBrainzReleaseId = "musicbrainz_release_id"
         case nfcTagHash   = "nfc_tag_hash"
         case label, year, pressing, format
         case mediaGrade   = "media_grade"
@@ -931,6 +931,7 @@ class SonexDBManager {
     }
     
     func signOut() async throws {
+        await PushNotifications.shared.signOutCleanup()
         try await supabase.auth.signOut()
         await clearSessionCache()
     }
@@ -1049,7 +1050,7 @@ extension SonexDBManager {
     
     /// Call this immediately after signUp succeeds.
     /// Creates the public profile row and provisions the default Unsorted crate atomically.
-    func createUserProfile(username: String, displayName: String? = nil, bio: String? = nil, address: String? = nil) async throws -> SonexUser {
+    func createUserProfile(username: String, displayName: String? = nil, bio: String? = nil, neighborhood: String? = nil) async throws -> SonexUser {
         guard userID != nil else { throw SonexDBError.notAuthenticated }
         
         // If offline, queue the operation
@@ -1057,7 +1058,7 @@ extension SonexDBManager {
             throw SonexDBError.noNetworkConnection
         }
         
-        let payload = UserProfilePayload(username: username, displayName: displayName, user_id: userID!, bio: bio, address: address)
+        let payload = UserProfilePayload(username: username, displayName: displayName, user_id: userID!, bio: bio, neighborhood: neighborhood)
         
         let user: SonexUser = try await supabase
             .from("users")
@@ -1109,12 +1110,12 @@ extension SonexDBManager {
                 if let bio = fields.bio {
                     cachedProfile.bio = bio
                 }
-                if let address = fields.address {
-                    cachedProfile.address = address
+                if let neighborhood = fields.neighborhood {
+                    cachedProfile.neighborhood = neighborhood
                 }
                 if fields.clearedFields.contains(.displayName) { cachedProfile.displayName = nil }
                 if fields.clearedFields.contains(.bio) { cachedProfile.bio = nil }
-                if fields.clearedFields.contains(.address) { cachedProfile.address = nil }
+                if fields.clearedFields.contains(.neighborhood) { cachedProfile.neighborhood = nil }
                 await updateUserProfileCache(cachedProfile)
             }
         }
@@ -1898,7 +1899,7 @@ extension SonexDBManager {
             .from("friendships")
             .select("count", head: false, count: .exact)
             .eq("requester_id", value: userId)
-            .in("status", value: ["following", "accepted"]) // Include legacy "accepted" status
+            .in("status", values: ["following", "accepted"]) // Include legacy "accepted" status
             .execute()
             .value
         
@@ -1911,7 +1912,7 @@ extension SonexDBManager {
             .from("friendships")
             .select("count", head: false, count: .exact)
             .eq("addressee_id", value: userId)
-            .in("status", value: ["following", "accepted"]) // Include legacy "accepted" status
+            .in("status", values: ["following", "accepted"]) // Include legacy "accepted" status
             .execute()
             .value
         
@@ -1996,13 +1997,13 @@ extension SonexDBManager {
                         display_name,
                         avatar_url,
                         bio,
-                        address,
+                        neighborhood,
                         created_at,
                         is_signature
                     )
                 """)
                 .eq("requester_id", value: sonexUserId)
-                .in("status", value: ["following", "accepted"])
+                .in("status", values: ["following", "accepted"])
                 .order("created_at", ascending: false)
                 .execute()
             
@@ -2072,13 +2073,13 @@ extension SonexDBManager {
                         display_name,
                         avatar_url,
                         bio,
-                        address,
+                        neighborhood,
                         created_at,
                         is_signature
                     )
                 """)
                 .eq("addressee_id", value: sonexUserId)
-                .in("status", value: ["following", "accepted"])
+                .in("status", values: ["following", "accepted"])
                 .order("created_at", ascending: false)
                 .execute()
             
@@ -2116,98 +2117,6 @@ extension SonexDBManager {
         }
     }
     
-//    /// Fetches the exchange history for the current user
-//    func fetchExchangeHistory() async throws -> [ExchangeSummary] {
-//        print("💱 [fetchExchangeHistory] Fetching exchange history")
-//        
-//        guard userID != nil else { 
-//            print("❌ [fetchExchangeHistory] Not authenticated - userID is nil")
-//            throw SonexDBError.notAuthenticated 
-//        }
-//        
-//        guard isOnline else {
-//            print("📱 [fetchExchangeHistory] Offline - cannot fetch exchange history")
-//            throw SonexDBError.noNetworkConnection
-//        }
-//        
-//        do {
-//            let sonexUserId = try await getCurrentSonexUserId()
-//            print("👤 [fetchExchangeHistory] Sonex user ID: \(sonexUserId)")
-//            
-//            // Fetch exchanges where user is either seller or buyer
-//            let response = try await supabase
-//                .from("exchanges")
-//                .select("""
-//                    id,
-//                    seller_id,
-//                    buyer_id,
-//                    record_ids,
-//                    total_price,
-//                    status,
-//                    completed_at,
-//                    seller:users!exchanges_seller_id_fkey(
-//                        id,
-//                        user_id,
-//                        username,
-//                        display_name,
-//                        avatar_url,
-//                        bio,
-//                        address,
-//                        created_at
-//                    ),
-//                    buyer:users!exchanges_buyer_id_fkey(
-//                        id,
-//                        user_id,
-//                        username,
-//                        display_name,
-//                        avatar_url,
-//                        bio,
-//                        address,
-//                        created_at
-//                    )
-//                """)
-//                .or("seller_id.eq.\(sonexUserId),buyer_id.eq.\(sonexUserId)")
-//                .order("completed_at", ascending: false, nullsFirst: false)
-//                .order("id", ascending: false)
-//                .execute()
-//            
-//            // Parse the response manually since we're dealing with nested data
-//            let data = response.data
-//            
-//            let decoder = JSONDecoder()
-//            let exchangeResponses = try decoder.decode([ExchangeWithUsers].self, from: data)
-//            
-//            print("✅ [fetchExchangeHistory] Successfully fetched \(exchangeResponses.count) exchanges")
-//            
-//            // Convert to ExchangeSummary objects
-//            let exchangeSummaries = exchangeResponses.compactMap { response -> ExchangeSummary? in
-//                let isSellerInExchange = response.sellerId == sonexUserId
-//                let otherUser = isSellerInExchange ? response.buyer : response.seller
-//                
-//                guard let otherUser = otherUser else {
-//                    print("⚠️ [fetchExchangeHistory] Missing user data for exchange \(response.id)")
-//                    return nil
-//                }
-//                
-//                return ExchangeSummary(
-//                    id: response.id,
-//                    otherUser: otherUser,
-//                    recordCount: response.recordIds?.count ?? 0,
-//                    totalPrice: response.totalPrice,
-//                    status: response.status,
-//                    isSellerInExchange: isSellerInExchange,
-//                    completedAt: response.completedAt
-//                )
-//            }
-//            
-//            print("✅ [fetchExchangeHistory] Converted to \(exchangeSummaries.count) ExchangeSummary objects")
-//            return exchangeSummaries
-//            
-//        } catch {
-//            print("❌ [fetchExchangeHistory] Failed to fetch exchange history: \(error)")
-//            throw error
-//        }
-//    }
     
     /// Fetches a user by their ID (not auth user ID, but Sonex user ID)
     func fetchUserById(_ userId: String) async throws -> SonexUser {
@@ -2614,7 +2523,7 @@ extension SonexDBManager {
             
             let posts: [DiscoverPost] = try await supabase
                 .from("discover_posts")
-                .select()
+                .select(DiscoverPost.selectWithLocation)
                 .eq("author_id", value: sonexUserId)
                 .eq("active", value: true)
                 .order("created_at", ascending: false)
@@ -2668,7 +2577,9 @@ extension SonexDBManager {
                         active,
                         created_at,
                         expires_at,
-                        crate_id
+                        crate_id,
+                        record_id,
+                        discover_post_locations(address, latitude, longitude)
                     )
                 """)
                 .eq("user_id", value: sonexUserId)
@@ -2718,7 +2629,7 @@ extension SonexDBManager {
         do {
             let posts: [DiscoverPost] = try await supabase
                 .from("discover_posts")
-                .select()
+                .select(DiscoverPost.selectWithLocation)
                 .eq("author_id", value: userId)
                 .eq("active", value: true)
                 .order("created_at", ascending: false)
@@ -2771,7 +2682,7 @@ extension SonexDBManager {
                     id,
                     status,
                     created_at,
-                    discover_post:discover_posts(*)
+                    discover_post:discover_posts(*, discover_post_locations(address, latitude, longitude))
                 """)
                 .eq("user_id", value: targetUser.id)
                 .order("created_at", ascending: false)
@@ -2822,13 +2733,17 @@ extension SonexDBManager {
                 p_latitude: location.latitude,
                 p_longitude: location.longitude,
                 p_types: types?.map(\.rawValue)))
+            .select(DiscoverPost.selectWithLocation)
             .execute()
             .value
     }
     
     
     
-    /// Creates a new discover post
+    /// Creates a new Discover post. For crate drops, the user's For Sale crate
+    /// is linked automatically. Exact locations of private types (crate drops,
+    /// scouting, collection sales) are moved server-side into the author-only
+    /// `discover_post_locations` table (SNX-27).
     func createDiscoverPost(
         type: DiscoverPostType,
         title: String? = nil,
@@ -2836,219 +2751,22 @@ extension SonexDBManager {
         location: SonexShared.SonexLocation,
         address: String? = nil,
         metadata: [String: SonexShared.AnyCodable]? = nil,
-        expiresAt: Date? = nil
+        expiresAt: Date? = nil,
+        recordId: String? = nil
     ) async throws -> DiscoverPost {
-        print("📝 [createDiscoverPost] Creating discover post of type: \(type.rawValue)")
-        var crateId : String?  = nil
-        guard let uid = userID else {
-            print("❌ [createDiscoverPost] Not authenticated - userID is nil")
-            throw SonexDBError.notAuthenticated 
+        guard userID != nil else { throw SonexDBError.notAuthenticated }
+        guard isOnline else { throw SonexDBError.noNetworkConnection }
+
+        let sonexUserId = try await getCurrentSonexUserId()
+        var finalMetadata = metadata
+        var crateId: String?
+        if type == .crateDrop {
+            let forSaleCrateId = try await resolveForSaleCrateId()
+            crateId = forSaleCrateId
+            finalMetadata = (finalMetadata ?? [:]).merging(["crate_id": SonexShared.AnyCodable(forSaleCrateId)]) { $1 }
         }
-        
-        guard isOnline else {
-            print("❌ [createDiscoverPost] Cannot create post while offline")
-            throw SonexDBError.noNetworkConnection
-        }
-        
-        print("🌐 [createDiscoverPost] Online mode - creating in database")
-        
-        do {
-            let sonexUserId = try await getCurrentSonexUserId()
-            print("👤 [createDiscoverPost] Sonex user ID: \(sonexUserId)")
-            
-            // Prepare metadata and add For Sale crate ID if this is a crate drop
-            var finalMetadata = metadata
-            
-            if type == .crateDrop {
-                print("📦 [createDiscoverPost] Crate drop detected - adding For Sale crate ID to metadata")
-                do {
-                    let forSaleCrateId = try await resolveForSaleCrateId()
-                    crateId = forSaleCrateId
-                    print("📦 [createDiscoverPost] For Sale crate ID: \(forSaleCrateId)")
-                    
-                    // Initialize metadata if it's nil
-                    if finalMetadata == nil {
-                        finalMetadata = [:]
-                    }
-                    
-                    // Add the crate_id to metadata
-                    finalMetadata?["crate_id"] = SonexShared.AnyCodable(forSaleCrateId)
-                    
-                    print("✅ [createDiscoverPost] Added For Sale crate ID to metadata")
-                    
-                } catch {
-                    print("⚠️ [createDiscoverPost] Failed to resolve For Sale crate ID: \(error)")
-                    // Continue without the crate ID rather than failing the entire operation
-                }
-            }
-            
-            // First, try the RPC approach (most reliable for PostGIS)
-//            let success = await tryCreateDiscoverPostWithRPC(
-//                sonexUserId: sonexUserId,
-//                type: type,
-//                title: title,
-//                description: description,
-//                location: location,
-//                address: address,
-//                metadata: finalMetadata,
-//                expiresAt: expiresAt
-//            )
-//            
-//            if let post = success {
-//                return post
-//            }
-            
-            // Fallback to direct insertion approach
-            return try await createDiscoverPostDirect(
-                sonexUserId: sonexUserId,
-                type: type,
-                title: title,
-                description: description,
-                location: location,
-                address: address,
-                metadata: finalMetadata,
-                expiresAt: expiresAt,
-                crateId: crateId
-            )
-            
-        } catch {
-            print("❌ [createDiscoverPost] Failed to create discover post: \(error)")
-            if let localizedError = error as? LocalizedError {
-                print("❌ [createDiscoverPost] Localized error description: \(localizedError.errorDescription ?? "No description")")
-            }
-            throw error
-        }
-    }
-    
-    // MARK: - Helper Methods for Discover Post Creation
-    
-//    /// Try creating discover post using RPC function (recommended for PostGIS)
-//    private func tryCreateDiscoverPostWithRPC(
-//        sonexUserId: String,
-//        type: DiscoverPostType,
-//        title: String?,
-//        description: String?,
-//        location: SonexShared.SonexLocation,
-//        address: String?,
-//        metadata: [String: SonexShared.AnyCodable]?,
-//        expiresAt: Date?
-//    ) async -> DiscoverPost? {
-//        
-//        print("🔄 [tryCreateDiscoverPostWithRPC] Attempting RPC creation")
-//        
-//        do {
-//            // Format the expires_at date in ISO8601 format if provided
-//            let expiresAtString: String? = expiresAt?.ISO8601Format()
-//            
-//            let rpcParams = CreateDiscoverPostRPCParams(
-//                p_author_id: sonexUserId,
-//                p_type: type.rawValue,
-//                p_latitude: location.latitude,
-//                p_longitude: location.longitude,
-//                p_title: title,
-//                p_description: description,
-//                p_address: address,
-//                p_metadata: metadata,
-//                p_expires_at: expiresAtString
-//            )
-//            
-//            print("📄 [tryCreateDiscoverPostWithRPC] RPC parameters created")
-//            
-//            // Call the RPC function with properly typed parameters
-//            let response = try await supabase
-//                .rpc("create_discover_post", params: rpcParams)
-//                .execute()
-//            
-//            // Parse the response as DiscoverPost
-//            let newPost: DiscoverPost = response.value
-//            
-//            print("✅ [tryCreateDiscoverPostWithRPC] Successfully created discover post with RPC")
-//            return newPost
-//            
-//        } catch {
-//            print("⚠️ [tryCreateDiscoverPostWithRPC] RPC method failed with error: \(error)")
-//            
-//            // Log more detailed error information for debugging
-//            if let localizedError = error as? LocalizedError {
-//                print("⚠️ [tryCreateDiscoverPostWithRPC] Error description: \(localizedError.errorDescription ?? "Unknown error")")
-//            }
-//            
-//            // Check if it's a specific Supabase or network error
-//            if error.localizedDescription.contains("function") || 
-//               error.localizedDescription.contains("rpc") ||
-//               error.localizedDescription.contains("procedure") {
-//                print("⚠️ [tryCreateDiscoverPostWithRPC] RPC function might not exist or has parameter mismatch")
-//            }
-//            
-//            return nil
-//        }
-//    }
-    
-    /// Direct insertion method as fallback
-    private func createDiscoverPostDirect(
-        sonexUserId: String,
-        type: DiscoverPostType,
-        title: String?,
-        description: String?,
-        location: SonexShared.SonexLocation,
-        address: String?,
-        metadata: [String: SonexShared.AnyCodable]?,
-        expiresAt: Date?,
-        crateId: String?
-    ) async throws -> DiscoverPost {
-        print("🔄 [createDiscoverPostDirect] Attempting direct insertion")
-        
-        // Try approach 1: Send latitude and longitude separately
-        // This requires the database to have a trigger or computed column for the location geometry
-        do {
-            return try await createDiscoverPostWithLatLng(
-                sonexUserId: sonexUserId,
-                type: type,
-                title: title,
-                description: description,
-                location: location,
-                address: address,
-                metadata: metadata,
-                expiresAt: expiresAt,
-                crateId: crateId
-            )
-        } catch {
-            print("⚠️ [createDiscoverPostDirect] Lat/Lng approach failed: \(error)")
-        }
-        
-        // Try approach 2: Send as GeoJSON
-        do {
-            return try await createDiscoverPostWithGeoJSON(
-                sonexUserId: sonexUserId,
-                type: type,
-                title: title,
-                description: description,
-                location: location,
-                address: address,
-                metadata: metadata,
-                expiresAt: expiresAt,
-                crateId: crateId
-            )
-        } catch {
-            print("⚠️ [createDiscoverPostDirect] GeoJSON approach failed: \(error)")
-            throw error
-        }
-    }
-    
-    /// Method that sends lat/lng separately (requires database trigger or computed column)
-    private func createDiscoverPostWithLatLng(
-        sonexUserId: String,
-        type: DiscoverPostType,
-        title: String?,
-        description: String?,
-        location: SonexShared.SonexLocation,
-        address: String?,
-        metadata: [String: SonexShared.AnyCodable]?,
-        expiresAt: Date?,
-        crateId: String?
-    ) async throws -> DiscoverPost {
-        
-        struct DiscoverPostLatLngPayload: Codable {
+
+        nonisolated struct Payload: Encodable, Sendable {
             let author_id: String
             let type: String
             let title: String?
@@ -3060,11 +2778,9 @@ extension SonexDBManager {
             let active: Bool
             let expires_at: String?
             let crate_id: String?
+            let record_id: String?
         }
-        
-        let expiresAtString = expiresAt?.ISO8601Format()
-        
-        let payload = DiscoverPostLatLngPayload(
+        let payload = Payload(
             author_id: sonexUserId,
             type: type.rawValue,
             title: title,
@@ -3072,92 +2788,21 @@ extension SonexDBManager {
             latitude: location.latitude,
             longitude: location.longitude,
             address: address,
-            metadata: metadata,
+            metadata: finalMetadata,
             active: true,
-            expires_at: expiresAtString,
-            crate_id: crateId
+            expires_at: expiresAt?.ISO8601Format(),
+            crate_id: crateId,
+            record_id: recordId
         )
-        
-        print("📄 [createDiscoverPostWithLatLng] Using lat/lng payload")
-        
-        let newPost: DiscoverPost = try await supabase
+        return try await supabase
             .from("discover_posts")
             .insert(payload, returning: .representation)
-            .select()
+            .select(DiscoverPost.selectWithLocation)
             .single()
             .execute()
             .value
-        
-        print("✅ [createDiscoverPostWithLatLng] Success with lat/lng approach")
-        return newPost
     }
-    
-    /// Method that sends location as GeoJSON
-    private func createDiscoverPostWithGeoJSON(
-        sonexUserId: String,
-        type: DiscoverPostType,
-        title: String?,
-        description: String?,
-        location: SonexShared.SonexLocation,
-        address: String?,
-        metadata: [String: SonexShared.AnyCodable]?,
-        expiresAt: Date?,
-        crateId: String? = nil
-    ) async throws -> DiscoverPost {
-        
-        struct DiscoverPostGeoJSONPayload: Codable {
-            let author_id: String
-            let type: String
-            let title: String?
-            let description: String?
-            let location: PostGISPointForInsertion
-            let address: String?
-            let metadata: [String: SonexShared.AnyCodable]?
-            let active: Bool
-            let expires_at: String?
-            let crate_id: String?
-        }
-        
-        // Custom struct for PostGIS insertion that encodes properly
-        struct PostGISPointForInsertion: Codable {
-            let type: String = "Point"
-            let coordinates: [Double]
-            
-            init(latitude: Double, longitude: Double) {
-                self.coordinates = [longitude, latitude]
-            }
-        }
-        
-        let expiresAtString = expiresAt?.ISO8601Format()
-        
-        let payload = DiscoverPostGeoJSONPayload(
-            author_id: sonexUserId,
-            type: type.rawValue,
-            title: title,
-            description: description,
-            location: PostGISPointForInsertion(latitude: location.latitude, longitude: location.longitude),
-            address: address,
-            metadata: metadata,
-            active: true,
-            expires_at: expiresAtString,
-            crate_id: crateId
-        )
-        
-        print("📄 [createDiscoverPostWithGeoJSON] Using GeoJSON payload")
-        
-        let newPost: DiscoverPost = try await supabase
-            .from("discover_posts")
-            .insert(payload, returning: .representation)
-            .select()
-            .single()
-            .execute()
-            .value
-        
-        print("✅ [createDiscoverPostWithGeoJSON] Success with GeoJSON approach")
-        return newPost
-    }
-    
-    /// Updates a discover post (only the author can update)
+
     func updateDiscoverPost(_ postId: String, title: String? = nil, description: String? = nil) async throws {
         print("✏️ [updateDiscoverPost] Updating discover post: \(postId)")
         
@@ -3283,7 +2928,7 @@ extension SonexDBManager {
         title: String,
         artist: String,
         crateId: String? = nil,
-        discogsId: String? = nil,
+        musicBrainzReleaseId: String? = nil,
         nfcTagHash: String? = nil,
         label: String? = nil,
         year: Int? = nil,
@@ -3329,12 +2974,20 @@ extension SonexDBManager {
         do {
             let sonexUserId = try await getCurrentSonexUserId()
             print("👤 [registerVinyl] Sonex user ID: \(sonexUserId)")
-            
+
+            // Records picked from Apple Music arrive without a MusicBrainz ID;
+            // look one up so price history and matching work (SNX-20).
+            var releaseId = musicBrainzReleaseId
+            if releaseId == nil, isOnline {
+                releaseId = await MusicBrainzAPIManager.shared.resolveReleaseId(
+                    title: title, artist: artist, barcode: barcode)
+            }
+
             let payload = VinylEntryPayload(
                 ownerId: sonexUserId,
                 title: title,
                 artist: artist,
-                discogsId: discogsId,
+                musicBrainzReleaseId: releaseId,
                 nfcTagHash: nfcTagHash,
                 label: label,
                 year: year,
@@ -3362,7 +3015,7 @@ extension SonexDBManager {
             print("   - Release Edition: '\(releaseEdition.rawValue)'")
             print("   - Edition Notes: '\(editionNotes ?? "nil")'")
             print("   - For Sale: \(forSale)")
-            print("   - Discogs ID: '\(discogsId ?? "nil")'")
+            print("   - MusicBrainz release: '\(releaseId ?? "nil")'")
             print("   - NFC Tag Hash: '\(nfcTagHash ?? "nil")'")
             print("   - Cover Art URL: '\(coverArtUrl ?? "nil")'")
             
@@ -3374,7 +3027,7 @@ extension SonexDBManager {
                 let optimisticEntry = VinylEntry(
                     id: UUID().uuidString,
                     ownerId: sonexUserId,
-                    discogsId: discogsId,
+                    musicBrainzReleaseId: releaseId,
                     nfcTagHash: nfcTagHash,
                     title: title,
                     artist: artist,
@@ -3921,6 +3574,41 @@ extension SonexDBManager {
             .execute()
     }
     
+    /// Single-column edits on one of the user's own records (SNX-21: grade
+    /// notes, edition notes; SNX-65: Spin Tag link). An empty string clears
+    /// the field. Throws when no row changed, so a blocked or stale update is
+    /// reported instead of silently "succeeding".
+    enum VinylEditableField: String {
+        case gradeNotes   = "grade_notes"
+        case editionNotes = "edition_notes"
+        case nfcTagHash   = "nfc_tag_hash"
+    }
+
+    func updateVinylField(entryId: String, _ field: VinylEditableField, to value: String?) async throws {
+        guard userID != nil else { throw SonexDBError.notAuthenticated }
+        guard isOnline else { throw SonexDBError.noNetworkConnection }
+
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let patch: [String: String?] = [field.rawValue: (trimmed?.isEmpty ?? true) ? nil : trimmed]
+        struct Row: Decodable { let id: String }
+        let rows: [Row]
+        do {
+            rows = try await supabase
+                .from("vinyl_entries")
+                .update(patch)
+                .eq("id", value: entryId)
+                .eq("owner_id", value: try await getCurrentSonexUserId())
+                .select("id")
+                .execute()
+                .value
+        } catch let error as PostgrestError where error.code == "23505" && field == .nfcTagHash {
+            throw SonexDBError.tagAlreadyLinked
+        }
+        guard !rows.isEmpty else { throw SonexDBError.notOwner }
+        await clearAllVinylEntriesCache()
+        notifyCollectionChanged(vinylId: entryId)
+    }
+
     // MARK: - Crate Management Helpers
     
     /// Adds a vinyl entry to a crate using the vinyl_crates junction table
@@ -4578,18 +4266,6 @@ extension SonexDBManager {
 
 // MARK: - Supporting Data Models
 
-struct CreateDiscoverPostRPCParams: Codable, Sendable {
-    let p_author_id: String
-    let p_type: String
-    let p_latitude: Double
-    let p_longitude: Double
-    let p_title: String?
-    let p_description: String?
-    let p_address: String?
-    let p_metadata: [String: SonexShared.AnyCodable]?
-    let p_expires_at: String?
-}
-
 struct VinylCrateRelation: Codable {
     let id: String
     let vinylId: String
@@ -4733,30 +4409,6 @@ private struct FriendshipWithRequester: Codable {
     }
 }
 
-/// Helper struct for decoding exchange responses with seller and buyer user data
-private struct ExchangeWithUsers: Codable {
-    let id: String
-    let sellerId: String
-    let buyerId: String
-    let recordIds: [String]?
-    let totalPrice: Double?
-    let status: ExchangeStatus
-    let completedAt: String?
-    let seller: SonexUser?
-    let buyer: SonexUser?
-    
-    enum CodingKeys: String, CodingKey {
-        case id
-        case sellerId = "seller_id"
-        case buyerId = "buyer_id"
-        case recordIds = "record_ids"
-        case totalPrice = "total_price"
-        case status
-        case completedAt = "completed_at"
-        case seller
-        case buyer
-    }
-}
 
 struct CountResult: Codable {
     let count: Int
@@ -4802,9 +4454,13 @@ enum SonexDBError: LocalizedError {
     case externalServiceError(String)
     case imageProcessingError(String)
     case recordNotDeleted
+    case notOwner
+    case tagAlreadyLinked
 
     var errorDescription: String? {
         switch self {
+        case .notOwner:             return "That change didn't save. The record may have moved to another collection."
+        case .tagAlreadyLinked:     return "This Spin Tag is already linked to another record."
         case .recordNotDeleted:     return "This record couldn't be deleted. It may already be gone, or it isn't in your collection."
         case .notAuthenticated:     return "No active session. Please sign in."
         case .unsortedCrateMissing: return "Default crate could not be found or created."

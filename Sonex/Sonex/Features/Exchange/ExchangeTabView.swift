@@ -5,13 +5,11 @@
 // Realtime: subscribes two myExchangesChannel channels (seller_id + buyer_id) on .task,
 //           AND a messages channel so new chat messages also trigger a refresh.
 // Unsubscribes on .onDisappear. Quick Swap FAB in the bottom-right corner.
-// Local notifications: fires a UNUserNotificationCenter alert when a new exchange
-// or message arrives while the app is in the background.
+// Alerts for new offers and messages come from server push (SNX-25, PushNotifications.swift).
 
 import SwiftUI
 import Supabase
 import SonexShared
-import UserNotifications
 
 // MARK: - View Model
 
@@ -73,7 +71,7 @@ final class ExchangeTabViewModel {
         let uncached = exchanges.filter { counterpartyCache[$0.id] == nil }
         await withTaskGroup(of: (String, SonexUser?).self) { group in
             for exchange in uncached {
-                let otherId = exchange.sellerId == me ? exchange.buyerId : exchange.sellerId
+                guard let otherId = exchange.sellerId == me ? exchange.buyerId : exchange.sellerId else { continue }
                 group.addTask {
                     let user = try? await self.db.fetchUserById(otherId)
                     return (exchange.id, user)
@@ -313,9 +311,16 @@ struct ExchangeTabView: View {
             filter: .eq("reciever_id", value: me)
         )
 
-        await sellerChannel.subscribe()
-        await buyerChannel.subscribe()
-        await messagesChannel.subscribe()
+        // Live updates are an enhancement: if they can't connect, the tab still
+        // refreshes on appear and pull-to-refresh, so don't interrupt the user.
+        do {
+            try await sellerChannel.subscribeWithError()
+            try await buyerChannel.subscribeWithError()
+            try await messagesChannel.subscribeWithError()
+        } catch {
+            print("⚠️ [ExchangeTabView] Realtime unavailable: \(error)")
+            return
+        }
 
         await withTaskGroup(of: Void.self) { group in
             group.addTask {
@@ -347,33 +352,18 @@ struct ExchangeTabView: View {
         switch change {
         case .insert(let action):
             if let record = try? action.decodeRecord(as: Exchange.self, decoder: decoder) {
-                let isTerminal = record.status == .swapped || record.status == .rejected
+                let isTerminal = !record.status.isOpen
                 if !isTerminal {
                     await vm.upsertActive(record)
-                    await scheduleLocalNotification(
-                        title: "New Exchange",
-                        body: "You have a new exchange offer.",
-                        identifier: "exchange-insert-\(record.id)"
-                    )
                 }
             }
         case .update(let action):
             if let record = try? action.decodeRecord(as: Exchange.self, decoder: decoder) {
-                let isTerminal = record.status == .swapped || record.status == .rejected
+                let isTerminal = !record.status.isOpen
                 if isTerminal {
                     vm.activeExchanges.removeAll { $0.id == record.id }
                 } else {
                     await vm.upsertActive(record)
-                    // Only notify when it's the current user's turn to act.
-                    if let lastActor = record.lastActorId,
-                       let me = vm.currentSonexUserId,
-                       lastActor != me {
-                        await scheduleLocalNotification(
-                            title: "Exchange Updated",
-                            body: "Your exchange has been updated — it's your turn.",
-                            identifier: "exchange-update-\(record.id)-\(record.updatedAt ?? UUID().uuidString)"
-                        )
-                    }
                 }
             }
         default:
@@ -389,54 +379,16 @@ struct ExchangeTabView: View {
         case .insert(let action):
             // SonexMessage has explicit CodingKeys — do NOT use convertFromSnakeCase.
             let decoder = JSONDecoder()
-            if let message = try? action.decodeRecord(as: SonexMessage.self, decoder: decoder) {
+            if (try? action.decodeRecord(as: SonexMessage.self, decoder: decoder)) != nil {
                 // Refresh the active exchanges list so updated-at ordering stays correct.
+                // Alerts come from server push (SNX-25), so nothing is scheduled here.
                 await vm.loadActiveExchanges()
-                // Fire a local notification for the new message.
-                let body = message.body ?? "New message received."
-                await scheduleLocalNotification(
-                    title: "New Message",
-                    body: body,
-                    identifier: "message-\(message.id)"
-                )
             }
         default:
             break
         }
     }
 
-    // MARK: Local notifications
-
-    /// Requests authorisation on first call, then schedules a one-shot
-    /// local notification. No-ops if the app is in the foreground and the
-    /// system would suppress it anyway.
-    private func scheduleLocalNotification(
-        title: String,
-        body: String,
-        identifier: String
-    ) async {
-        let center = UNUserNotificationCenter.current()
-
-        // Request permission the first time (subsequent calls are no-ops).
-        _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
-
-        let settings = await center.notificationSettings()
-        guard settings.authorizationStatus == .authorized ||
-              settings.authorizationStatus == .provisional else { return }
-
-        let content = UNMutableNotificationContent()
-        content.title = title
-        content.body  = body
-        content.sound = .default
-
-        // Trigger immediately (nil trigger = deliver right away).
-        let request = UNNotificationRequest(
-            identifier: identifier,
-            content: content,
-            trigger: nil
-        )
-        try? await center.add(request)
-    }
 }
 
 // MARK: - ActiveExchangeRow
@@ -509,11 +461,7 @@ private struct ActiveExchangeRow: View {
     private var isMyTurn: Bool {
         guard let me = currentUserId,
               let lastActor = exchange.lastActorId else { return false }
-        let isActive = exchange.status == .offer
-            || exchange.status == .counter
-            || exchange.status == .accepted
-            || exchange.status == .confirmed
-        return isActive && lastActor != me
+        return exchange.status.isOpen && lastActor != me
     }
 
     private var initials: String {
@@ -545,35 +493,23 @@ struct ExchangeStatusPill: View {
             .background(background, in: Capsule())
     }
 
-    private var label: String {
-        switch status {
-        case .pending:   return "Pending"
-        case .offer:     return "Offer"
-        case .counter:   return "Counter"
-        case .accepted:  return "Accepted"
-        case .confirmed: return "Confirmed"
-        case .swapped:   return "Swapped"
-        case .rejected:  return "Rejected"
-        }
-    }
+    private var label: String { status.displayName }
 
     private var background: Color {
         switch status {
-        case .pending:   return Color.white.opacity(0.12)
         case .offer:     return Color.sonexAmber.opacity(0.20)
         case .counter:   return Color.blue.opacity(0.25)
         case .accepted:  return Color.green.opacity(0.25)
-        case .confirmed: return Color.green.opacity(0.40)
-        case .swapped:   return Color.green.opacity(0.55)
-        case .rejected:  return Color.red.opacity(0.20)
+        case .completed: return Color.green.opacity(0.55)
+        case .rejected, .cancelled: return Color.red.opacity(0.20)
         }
     }
 
     private var foreground: Color {
         switch status {
         case .offer:     return Color.sonexAmber
-        case .accepted, .confirmed, .swapped: return Color.green
-        case .rejected:  return Color.red.opacity(0.8)
+        case .accepted, .completed: return Color.green
+        case .rejected, .cancelled: return Color.red.opacity(0.8)
         default:         return Color.white.opacity(0.7)
         }
     }

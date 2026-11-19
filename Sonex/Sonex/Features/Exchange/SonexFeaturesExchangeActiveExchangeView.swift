@@ -71,8 +71,10 @@ private final class ActiveExchangeViewModel {
     /// Whether the current user owns the target record (is the seller).
     var isSeller: Bool { exchange.sellerId == currentUserId }
 
+    /// Open exchanges always have both parties; only completed history can
+    /// lose one to account deletion.
     var counterpartyId: String {
-        isSeller ? exchange.buyerId : exchange.sellerId
+        (isSeller ? exchange.buyerId : exchange.sellerId) ?? ""
     }
 
     // MARK: Perspective-aware panel helpers
@@ -214,7 +216,7 @@ private final class ActiveExchangeViewModel {
     /// Applies an exchange returned by an RPC (e.g. after a counter).
     func apply(_ updated: Exchange) {
         let recordsChanged = updated.sellingId != exchange.sellingId || updated.buyingId != exchange.buyingId
-        let justCompleted = updated.status == .swapped && exchange.status != .swapped
+        let justCompleted = updated.status == .completed && exchange.status != .completed
         exchange = updated
         if recordsChanged { Task { await loadVinyl() } }
         if justCompleted {
@@ -311,8 +313,8 @@ struct ActiveExchangeView: View {
                         }
                     }
 
-                    // Sticky reply bar (messaging closes when an exchange is declined)
-                    if vm.exchange.status != .rejected {
+                    // Sticky reply bar (messaging closes once an exchange is declined or closed)
+                    if vm.exchange.status != .rejected && vm.exchange.status != .cancelled {
                         replyBar
                     }
                 }
@@ -320,6 +322,12 @@ struct ActiveExchangeView: View {
         }
         .navigationTitle("Exchange")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { PushNotifications.shared.visibleExchangeId = vm.exchange.id }
+        .onDisappear {
+            if PushNotifications.shared.visibleExchangeId == vm.exchange.id {
+                PushNotifications.shared.visibleExchangeId = nil
+            }
+        }
         .toolbarColorScheme(.dark, for: .navigationBar)
         .alert("Error", isPresented: Binding(
             get: { vm.errorMessage != nil },
@@ -330,11 +338,11 @@ struct ActiveExchangeView: View {
             Text(vm.errorMessage ?? "")
         }
         .confirmationDialog(
-            "Reject this exchange?",
+            "Decline this exchange?",
             isPresented: $vm.showingRejectConfirmation,
             titleVisibility: .visible
         ) {
-            Button("Reject", role: .destructive) {
+            Button("Decline", role: .destructive) {
                 Task { await vm.respond(action: .reject) }
             }
             Button("Cancel", role: .cancel) {}
@@ -614,23 +622,13 @@ struct ActiveExchangeView: View {
             }
 
         case .accepted:
-            if vm.isWaiting {
-                WaitingLabel()
-            } else {
-                HStack(spacing: 10) {
-                    ConfirmButton { Task { await vm.respond(action: .confirm) } }
-                    RejectButton  { vm.showingRejectConfirmation = true }
-                }
+            // Either side completes it at the meetup (D-24: no separate confirm step).
+            HStack(spacing: 10) {
+                CompleteButton { vm.showingCompleteConfirmation = true }
+                RejectButton   { vm.showingRejectConfirmation = true }
             }
 
-        case .confirmed:
-            if vm.isWaiting {
-                WaitingLabel()
-            } else {
-                SwappedButton { vm.showingCompleteConfirmation = true }
-            }
-
-        case .swapped, .rejected, .pending:
+        case .completed, .rejected, .cancelled:
             EmptyView()
         }
     }
@@ -719,8 +717,13 @@ struct ActiveExchangeView: View {
             filter: .eq("id", value: exchange.id)
         )
 
-        await msgChannel.subscribe()
-        await statusChannel.subscribe()
+        do {
+            try await msgChannel.subscribeWithError()
+            try await statusChannel.subscribeWithError()
+        } catch {
+            vm.errorMessage = "Live updates aren't connecting. New messages will show when you reopen this exchange."
+            return
+        }
 
         async let messageLoop: Void = {
             for await change in inserts {
@@ -849,7 +852,7 @@ private struct RejectButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Label("Reject", systemImage: "xmark")
+            Label("Decline", systemImage: "xmark")
                 .font(.system(size: 13, weight: .semibold))
                 .foregroundStyle(.white.opacity(0.8))
                 .padding(.horizontal, 14)
@@ -859,26 +862,11 @@ private struct RejectButton: View {
     }
 }
 
-private struct ConfirmButton: View {
+private struct CompleteButton: View {
     let action: () -> Void
     var body: some View {
         Button(action: action) {
-            Label("Confirm Swap", systemImage: "checkmark.seal.fill")
-                .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.black)
-                .padding(.horizontal, 18)
-                .padding(.vertical, 12)
-                .background(Color.green, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        }
-        .frame(maxWidth: .infinity)
-    }
-}
-
-private struct SwappedButton: View {
-    let action: () -> Void
-    var body: some View {
-        Button(action: action) {
-            Label("Mark as Swapped", systemImage: "arrow.triangle.swap")
+            Label("Complete Exchange", systemImage: "arrow.triangle.swap")
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(.black)
                 .padding(.horizontal, 18)

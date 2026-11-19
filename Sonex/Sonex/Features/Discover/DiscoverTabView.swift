@@ -25,6 +25,7 @@ import MapKit
 import CoreLocation
 import Combine
 import SonexShared
+import Supabase
 
 // MARK: - Location Model
 // Using SonexLocation from SonexShared (which is PostGISPoint)
@@ -213,6 +214,31 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
     func refreshDiscoverPosts() async {
         await loadDiscoverPosts()
     }
+
+    /// Live updates (SNX-22): the server broadcasts only {id, type, op} when any
+    /// post changes; the area is re-fetched through `nearby_discover_posts`, so
+    /// the location and block rules still apply. Bursts are coalesced.
+    func listenForPostChanges() async {
+        let channel = dbManager.discoverPostsChannel()
+        let changes = channel.broadcastStream(event: "changed")
+        do {
+            try await channel.subscribeWithError()
+        } catch {
+            print("⚠️ [DiscoverViewModel] Live post updates unavailable: \(error)")
+            return
+        }
+        var pendingRefresh: Task<Void, Never>?
+        for await _ in changes {
+            pendingRefresh?.cancel()
+            pendingRefresh = Task {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { return }
+                await refreshDiscoverPosts()
+            }
+        }
+        pendingRefresh?.cancel()
+        await channel.unsubscribe()
+    }
     
     func createDiscoverPost(
         type: DiscoverPostType,
@@ -220,6 +246,7 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
         description: String?,
         expiresAt: Date?,
         location: SonexLocation? = nil,
+        address: String? = nil,
         metadata: [String: SonexShared.AnyCodable]? = nil,
         recordId: String? = nil
     ) async throws {
@@ -228,17 +255,23 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
             throw DiscoverError.locationRequired
         }
         
-        // Try to get address for the location
-        let address = await reverseGeocode(location: postLocation)
+        // Use the address the user typed; otherwise look one up (BUG-18).
+        let resolvedAddress: String?
+        if let address, !address.isEmpty {
+            resolvedAddress = address
+        } else {
+            resolvedAddress = await reverseGeocode(location: postLocation)
+        }
         
         let post = try await dbManager.createDiscoverPost(
             type: type,
             title: title,
             description: description,
             location: postLocation,
-            address: address,
+            address: resolvedAddress,
             metadata: metadata,
-            expiresAt: expiresAt
+            expiresAt: expiresAt,
+            recordId: recordId
         )
         
         // If this is an RSVP-enabled event and the user is creating it, 
@@ -573,19 +606,10 @@ struct DiscoverPostDetailView: View {
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
     
-    /// The address the viewer may see, or nil while it's private.
-    /// Crate drops and scouting never reveal it; collection sales do once the
-    /// sale starts. The same rule gates "Open in Maps".
-    private var visibleAddress: String? {
-        guard let address = post.address else { return nil }
-        guard post.type.hasHiddenAddress else { return address }
-        if post.type == .collectionSale,
-           let starts = post.expiresAt.flatMap({ ISO8601DateFormatter().date(from: $0) }),
-           starts <= Date() {
-            return address
-        }
-        return nil
-    }
+    /// The address the viewer may see, or nil while it's private. The server
+    /// decides (SNX-27): private types only include it for the author, and for
+    /// a collection sale once it starts. The same rule gates "Open in Maps".
+    private var visibleAddress: String? { post.visibleAddress }
 
     private var hiddenAddressNote: String {
         post.type == .collectionSale
@@ -595,7 +619,7 @@ struct DiscoverPostDetailView: View {
 
     /// Location is only openable when it's visible.
     private var canOpenInMaps: Bool {
-        !post.type.hasHiddenAddress || visibleAddress != nil
+        !post.type.hasHiddenAddress || post.privateLocation != nil
     }
 
     private var locationSection: some View {
@@ -663,7 +687,7 @@ struct DiscoverPostDetailView: View {
     /// accurate), otherwise by searching the address.
     private func openInMaps() {
         let name = post.title ?? post.type.displayName
-        if let lat = post.latitude, let lng = post.longitude {
+        if let lat = post.visibleLatitude, let lng = post.visibleLongitude {
             let item = MKMapItem(location: CLLocation(latitude: lat, longitude: lng), address: nil)
             item.name = name
             item.openInMaps()
@@ -882,7 +906,7 @@ struct DiscoverPostDetailView: View {
                     linkedRecord = VinylEntry(
                         id: recordId,
                         ownerId: post.authorId ?? "",
-                        discogsId: nil,
+                        musicBrainzReleaseId: nil,
                         nfcTagHash: nil,
                         title: "Unknown Record",
                         artist: "Unknown Artist",
@@ -911,7 +935,7 @@ struct DiscoverPostDetailView: View {
                 linkedRecord = VinylEntry(
                     id: recordId,
                     ownerId: post.authorId ?? "",
-                    discogsId: nil,
+                    musicBrainzReleaseId: nil,
                     nfcTagHash: nil,
                     title: "Unknown Record",
                     artist: "Unknown Artist",
@@ -2301,6 +2325,7 @@ struct CreateDiscoverPostView: View {
                 description: description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : description.trimmingCharacters(in: .whitespacesAndNewlines),
                 expiresAt: expiresAt,
                 location: location,
+                address: address,
                 metadata: metadata,
                 recordId: recordId
             )
@@ -2442,6 +2467,7 @@ struct DiscoverTabView: View {
                     Task { await viewModel.loadDiscoverPosts(near: location) }
                 }
             }
+            .task { await viewModel.listenForPostChanges() }
             // Re-evaluate expired pins every 60 seconds while the view is on screen.
             .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
                 // Triggering a server refresh also prunes server-side expired posts.
@@ -2553,7 +2579,7 @@ struct DiscoverTabView: View {
             
             // Discover posts markers — already filtered for type and expiration
             ForEach(viewModel.filteredDiscoverPosts) { post in
-                if let latitude = post.latitude, let longitude = post.longitude {
+                if let latitude = post.visibleLatitude, let longitude = post.visibleLongitude {
                     Annotation(
                         post.title ?? post.type.displayName,
                         coordinate: CLLocationCoordinate2D(

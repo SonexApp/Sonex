@@ -98,8 +98,7 @@ extension SonexDBManager {
             .from("exchanges")
             .select()
             .or("seller_id.eq.\(me),buyer_id.eq.\(me)")
-            .neq("status", value: "swapped")
-            .neq("status", value: "rejected")
+            .in("status", values: ExchangeStatus.allCases.filter(\.isOpen).map(\.rawValue))
             .order("updated_at", ascending: false)
             .execute()
 
@@ -136,7 +135,7 @@ extension SonexDBManager {
         let rows: [VinylEntry] = try await supabase
             .from("vinyl_entries")
             .select()
-            .in("id", value: ids)
+            .in("id", values: ids)
             .execute()
             .value
         let byId = Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
@@ -214,7 +213,7 @@ extension SonexDBManager {
 
     // MARK: 3.7 Completed exchanges
 
-    /// The current user's completed exchanges (`swapped`), newest first.
+    /// The current user's completed exchanges, newest first.
     /// Backs the profile "Exchanges" list, so it matches the stat, which
     /// counts completed swaps only (`completed_swap_count`).
     func fetchCompletedExchanges() async throws -> [Exchange] {
@@ -225,7 +224,7 @@ extension SonexDBManager {
             .from("exchanges")
             .select()
             .or("seller_id.eq.\(me),buyer_id.eq.\(me)")
-            .eq("status", value: ExchangeStatus.swapped.rawValue)
+            .eq("status", value: ExchangeStatus.completed.rawValue)
             .order("completed_at", ascending: false, nullsFirst: false)
             .execute()
             .value
@@ -261,21 +260,23 @@ extension SonexDBManager {
 
     // MARK: 3.9 Device token registration
 
-    /// Register (or refresh) the device's APNs token for push notifications.
-    /// Call this from the `didRegisterForRemoteNotificationsWithDeviceToken` delegate method.
-    func registerDeviceToken(_ apnsToken: String, environment: String = "production") async throws {
+    /// Register (or refresh) this device's APNs token (SNX-25). The server
+    /// (`register_device_token`) assigns it to the signed-in user, moving it
+    /// from a previous account on the same phone.
+    func registerDeviceToken(_ apnsToken: String, environment: String) async throws {
         try requireExchangeSession()
-
-        let sonexUserId = try await getCurrentSonexUserId()
-        let payload = DeviceTokenPayload(
-            user_id: sonexUserId,
-            apns_token: apnsToken,
-            environment: environment
-        )
+        nonisolated struct Params: Encodable, Sendable {
+            let p_token: String
+            let p_environment: String
+        }
         try await supabase
-            .from("device_tokens")
-            .upsert(payload, onConflict: "apns_token")
+            .rpc("register_device_token", params: Params(p_token: apnsToken, p_environment: environment))
             .execute()
-        print("✅ [registerDeviceToken] Registered device token for push")
+    }
+
+    /// Forget this device's token (sign-out), so the next account on this phone
+    /// doesn't receive the previous account's notifications.
+    func unregisterDeviceToken(_ apnsToken: String) async {
+        _ = try? await supabase.from("device_tokens").delete().eq("apns_token", value: apnsToken).execute()
     }
 }

@@ -12,7 +12,7 @@ class MusicBrainzAPIManager {
     static let shared = MusicBrainzAPIManager()
     
     private let baseURL = "https://musicbrainz.org/ws/2"
-    private let userAgent = "Sonex/1.0 (contact@sonexapp.com)"
+    private let userAgent = "Sonex/1.0 (\(SonexLinks.supportEmail))"
     
     private init() {}
 
@@ -52,15 +52,6 @@ class MusicBrainzAPIManager {
         return try JSONDecoder().decode(T.self, from: data)
     }
 
-    /// Artist-name suggestions (AlbumInfoView autocomplete).
-    func searchArtists(query: String) async throws -> [MusicBrainzArtist] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-        let result: MusicBrainzArtistSearchResult = try await search(
-            "artist", query: "artist:(\(RecordSearchQuery.luceneEscaped(trimmed)))", limit: 10)
-        return result.artists
-    }
-
     /// One search bar (SNX-19): matches the text as an album, an artist, or
     /// both at once. See `RecordSearchQuery.luceneReleaseQuery` for the clauses.
     func searchReleases(matching query: RecordSearchQuery, limit: Int = 40) async throws -> [MusicBrainzRelease] {
@@ -70,8 +61,7 @@ class MusicBrainzAPIManager {
         return result.releases
     }
 
-    /// Exact lookup when both artist and album are already known (AlbumInfoView
-    /// fills in year / label / MusicBrainz id for the chosen record).
+    /// Exact lookup when both artist and album are already known.
     func searchReleases(artist: String, title: String) async throws -> [MusicBrainzRelease] {
         let artist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -81,60 +71,21 @@ class MusicBrainzAPIManager {
         return result.releases
     }
 
-    /// Album-title suggestions for a known artist (AlbumInfoView autocomplete),
-    /// one entry per distinct title.
-    func searchAlbumTitles(artist: String, titleQuery: String) async throws -> [MusicBrainzRelease] {
-        let artist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
-        let title = titleQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !artist.isEmpty, !title.isEmpty else { return [] }
+    /// Best MusicBrainz release ID for a record being saved without one (e.g.
+    /// it was picked from Apple Music results). Barcode first, then artist +
+    /// title. Returns nil instead of throwing: the ID is useful, not required.
+    func resolveReleaseId(title: String, artist: String, barcode: String?) async -> String? {
+        let digits = (barcode ?? "").filter(\.isNumber)
+        if digits.count >= 8,
+           let result: MusicBrainzReleaseSearchResult = try? await search("release", query: "barcode:\(digits)", limit: 1),
+           let hit = result.releases.first {
+            return hit.id
+        }
+        let wanted = RecordSearchQuery.normalized(title)
+        let candidates = (try? await searchReleases(artist: artist, title: title)) ?? []
+        return candidates.first { RecordSearchQuery.normalized($0.title).contains(wanted) }?.id
+    }
 
-        let lucene = "artist:\"\(RecordSearchQuery.luceneEscaped(artist))\" AND release:\(RecordSearchQuery.luceneEscaped(title))*"
-        let result: MusicBrainzReleaseSearchResult = try await search("release", query: lucene, limit: 8)
-
-        var seenTitles = Set<String>()
-        return result.releases.filter { seenTitles.insert($0.title.lowercased()).inserted }
-    }
-    
-    func getReleaseDetails(releaseId: String) async throws -> MusicBrainzReleaseDetail {
-        let urlString = "\(baseURL)/release/\(releaseId)?inc=artist-credits+labels+recordings+media&fmt=json"
-        
-        guard let url = URL(string: urlString) else {
-            throw MusicBrainzError.invalidURL
-        }
-        
-        var request = URLRequest(url: url)
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else {
-            throw MusicBrainzError.networkError
-        }
-        
-        return try JSONDecoder().decode(MusicBrainzReleaseDetail.self, from: data)
-    }
-    
-    func getCoverArtURL(releaseId: String) async throws -> String? {
-        let urlString = "https://coverartarchive.org/release/\(releaseId)/front"
-        
-        guard let url = URL(string: urlString) else {
-            throw MusicBrainzError.invalidURL
-        }
-        
-        var request = URLRequest(url: url)
-        request.httpMethod = "HEAD"
-        
-        let (_, response) = try await URLSession.shared.data(for: request)
-        
-        if let httpResponse = response as? HTTPURLResponse,
-           httpResponse.statusCode == 200 {
-            return urlString
-        }
-        
-        return nil
-    }
-    
     // MARK: - Release Group Methods
     
     /// Returns the release-group ID for a given release.
@@ -300,10 +251,6 @@ struct MusicBrainzArtist: Codable, Identifiable, Equatable {
     }
 }
 
-struct MusicBrainzArtistSearchResult: Codable {
-    let artists: [MusicBrainzArtist]
-}
-
 struct MusicBrainzRelease: Codable, Identifiable, Equatable {
     let id: String
     let title: String
@@ -351,25 +298,6 @@ struct MusicBrainzReleaseSearchResult: Codable {
     let releases: [MusicBrainzRelease]
 }
 
-struct MusicBrainzReleaseDetail: Codable {
-    let id: String
-    let title: String
-    let date: String?
-    let country: String?
-    let labelInfo: [MusicBrainzLabelInfo]?
-    let artistCredit: [MusicBrainzArtistCredit]
-    let textRepresentation: MusicBrainzTextRepresentation?
-    let barcode: String?
-    let media: [MusicBrainzMedia]?
-    
-    enum CodingKeys: String, CodingKey {
-        case id, title, date, country, barcode, media
-        case labelInfo = "label-info"
-        case artistCredit = "artist-credit"
-        case textRepresentation = "text-representation"
-    }
-}
-
 struct MusicBrainzArtistCredit: Codable, Equatable {
     let name: String
     let artist: MusicBrainzArtist?
@@ -393,16 +321,6 @@ struct MusicBrainzLabel: Codable, Equatable {
 struct MusicBrainzTextRepresentation: Codable, Equatable {
     let language: String?
     let script: String?
-}
-
-struct MusicBrainzMedia: Codable {
-    let format: String?
-    let trackCount: Int?
-    
-    enum CodingKeys: String, CodingKey {
-        case format
-        case trackCount = "track-count"
-    }
 }
 
 // MARK: - Release Group Models

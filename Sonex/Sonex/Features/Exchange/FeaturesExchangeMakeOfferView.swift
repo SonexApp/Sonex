@@ -265,7 +265,8 @@ struct MakeOfferView: View {
     }
 
     private var buyContent: some View {
-        CashAmountField(text: $vm.offerAmountText, askingPrice: targetRecord.askingPrice)
+        CashAmountField(text: $vm.offerAmountText, askingPrice: targetRecord.askingPrice,
+                        minimum: ExchangeLimits.minCashOnly)
     }
 
     // MARK: - Zone 3: Message

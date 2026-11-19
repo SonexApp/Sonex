@@ -133,6 +133,8 @@ struct CashAmountField: View {
     var label = "Offer amount"
     /// Optional asking price, used to show "% of asking".
     var askingPrice: Double?
+    /// Smallest allowed amount (cash-only offers); 0 means any amount.
+    var minimum: Double = 0
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -154,6 +156,10 @@ struct CashAmountField: View {
 
             if !text.isEmpty, ExchangeLimits.parseCash(text) == nil {
                 Text("Enter an amount up to $\(Int(ExchangeLimits.maxCash).formatted()).")
+                    .font(.caption)
+                    .foregroundStyle(.red.opacity(0.8))
+            } else if minimum > 0, let entered = ExchangeLimits.parseCash(text), entered < minimum {
+                Text("Cash offers start at $\(Int(minimum)).")
                     .font(.caption)
                     .foregroundStyle(.red.opacity(0.8))
             } else if let listed = askingPrice, listed > 0, let entered = ExchangeLimits.parseCash(text) {

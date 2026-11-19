@@ -593,6 +593,7 @@ struct AddCrateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var crateName = ""
     @State private var isCreating = false
+    @State private var errorMessage: String?
     
     let onCrateCreated: () -> Void
     
@@ -659,6 +660,7 @@ struct AddCrateSheet: View {
             }
             .navigationTitle("New Crate")
             .navigationBarTitleDisplayMode(.inline)
+            .errorAlert($errorMessage, title: "Couldn't create crate")
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -683,8 +685,7 @@ struct AddCrateSheet: View {
                     onCrateCreated()
                 }
             } catch {
-                print("Failed to create crate: \(error)")
-                // TODO: Show error alert
+                errorMessage = error.localizedDescription
             }
             
             isCreating = false

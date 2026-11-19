@@ -29,6 +29,13 @@ struct UserDetailsView: View {
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
+        content.errorAlert($actionError)
+    }
+
+    /// Follow / unfollow failures (REQ-18).
+    @State private var actionError: String?
+
+    private var content: some View {
         ZStack {
             Color.sonexCharcoal.ignoresSafeArea()
             
@@ -471,8 +478,7 @@ extension UserDetailsView {
             // Revert the UI state on error
             isFollowing = previousFollowingState
             
-            // TODO: Show error alert to user
-            // For now, we'll just log the error and revert the state
+            actionError = error.localizedDescription
         }
         
         isUpdatingFollowStatus = false
@@ -615,7 +621,7 @@ struct UserDiscoverPostPreviewCard: View {
                         .lineLimit(3)
                 }
                 
-                if let address = post.address {
+                if let address = post.visibleAddress {
                     HStack(spacing: 4) {
                         Image(systemName: "location")
                             .font(.caption2)
@@ -732,7 +738,7 @@ struct UserRSVPPostPreviewCard: View {
                         .lineLimit(3)
                 }
                 
-                if let address = postWithRSVP.post.address {
+                if let address = postWithRSVP.post.visibleAddress {
                     HStack(spacing: 4) {
                         Image(systemName: "location")
                             .font(.caption2)

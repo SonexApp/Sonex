@@ -23,7 +23,6 @@ class VinylRegistrationData {
     var year: Int?
     var pressing: String = ""
     var format: String = ""
-    var discogsId: String?
     var coverArtUrl: String?
     
     // Additional fields for enhanced entry
@@ -110,7 +109,6 @@ class VinylRegistrationData {
         year = nil
         pressing = ""
         format = ""
-        discogsId = nil
         coverArtUrl = nil
         catalogNumber = ""
         matrixCode = ""

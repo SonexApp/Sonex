@@ -42,6 +42,15 @@ struct RootView: View {
         .onOpenURL { url in
             handleIncomingURL(url)
         }
+        .task {
+            await PushNotifications.shared.enable()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pushNavigation)) { _ in
+            if let tab = PushNotifications.shared.pendingDestination {
+                router.navigate(to: tab)
+                PushNotifications.shared.pendingDestination = nil
+            }
+        }
         .onChange(of: dbManager.isAuthenticated) { _, isAuthenticated in
             if !isAuthenticated {
                 router.navigate(to: .collection)
@@ -94,14 +103,10 @@ struct RootView: View {
     }
     
     private func handleSonexURL(_ url: URL) {
-        // sonex://album/{nfcTagHash}
-        guard url.host == "album",
-              url.pathComponents.count == 2 else {
+        guard let nfcTagHash = SpinTag.tagId(from: url) else {
             print("❌ Invalid Sonex URL format: \(url)")
             return
         }
-        
-        let nfcTagHash = url.pathComponents[1]
         lookupAndShowAlbum(for: nfcTagHash)
     }
     

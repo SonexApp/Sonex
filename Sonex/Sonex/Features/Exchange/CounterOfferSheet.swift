@@ -73,7 +73,11 @@ private final class CounterOfferViewModel {
                 ? "Choose the record you're offering."
                 : "Enter a valid cash amount, or leave it empty."
         }
-        if !terms.isValid { return "The buyer needs to put up a record or some cash." }
+        if !terms.isValid {
+            return terms.buyingId == nil
+                ? "A cash-only offer must be at least $\(Int(ExchangeLimits.minCashOnly))."
+                : "The buyer needs to put up a record or some cash."
+        }
         if terms == original { return "Change at least one term to counter." }
         return nil
     }

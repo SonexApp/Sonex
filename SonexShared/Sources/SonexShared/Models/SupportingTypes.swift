@@ -138,36 +138,4 @@ struct UserProfilePayload: Encodable {
     }
 }
 
-struct VinylEntryPayload: Encodable {
-    var ownerId: String
-    var title: String
-    var artist: String
-    var crateId: String
-    var discogsId: String?
-    var nfcTagHash: String?
-    var label: String?
-    var year: Int?
-    var pressing: String?
-    var format: String?
-    var grade: String?
-    var gradeNotes: String?
-    var coverArtUrl: String?
-    var audioNoteUrl: String?
-    var forSale: Bool = false
-    var askingPrice: Double?
-
-    enum CodingKeys: String, CodingKey {
-        case ownerId      = "owner_id"
-        case title, artist
-        case crateId      = "crate_id"
-        case discogsId    = "discogs_id"
-        case nfcTagHash   = "nfc_tag_hash"
-        case label, year, pressing, format, grade
-        case gradeNotes   = "grade_notes"
-        case coverArtUrl  = "cover_art_url"
-        case audioNoteUrl = "audio_note_url"
-        case forSale      = "for_sale"
-        case askingPrice  = "asking_price"
-    }
-}
 

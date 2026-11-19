@@ -7,7 +7,7 @@ public struct SonexUser: Codable, Identifiable {
     public var displayName: String?
     public var avatarUrl: String?
     public var bio: String?
-    public var address: String?
+    public var neighborhood: String?
     public var isSignature: Bool
     public let createdAt: String?
     
@@ -18,7 +18,7 @@ public struct SonexUser: Codable, Identifiable {
         displayName: String? = nil,
         avatarUrl: String? = nil,
         bio: String? = nil,
-        address: String? = nil,
+        neighborhood: String? = nil,
         isSignature: Bool = false,
         createdAt: String? = nil
     ) {
@@ -28,13 +28,13 @@ public struct SonexUser: Codable, Identifiable {
         self.displayName = displayName
         self.avatarUrl = avatarUrl
         self.bio = bio
-        self.address = address
+        self.neighborhood = neighborhood
         self.isSignature = isSignature
         self.createdAt = createdAt
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, username, bio, address
+        case id, username, bio, neighborhood
         case userId = "user_id"
         case displayName = "display_name"
         case avatarUrl   = "avatar_url"

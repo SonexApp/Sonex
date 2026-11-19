@@ -49,6 +49,16 @@ extension SonexDBManager {
     }
 }
 
+// MARK: - Live updates (SNX-22)
+
+extension SonexDBManager {
+    /// Unsubscribed channel for the public "discover-posts" broadcast. Payloads
+    /// carry only post id / type / op; the caller re-fetches.
+    func discoverPostsChannel() -> RealtimeChannelV2 {
+        supabase.channel("discover-posts")
+    }
+}
+
 // MARK: - Wishlist matching (SNX-67)
 
 extension SonexDBManager {

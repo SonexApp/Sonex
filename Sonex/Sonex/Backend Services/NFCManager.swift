@@ -24,14 +24,26 @@ enum NFCError: Error, LocalizedError {
     }
 }
 
+struct NFCScanFailure: LocalizedError {
+    let message: String
+    var errorDescription: String? { message }
+}
+
 // MARK: - NFCManager
 
 @Observable
 class NFCManager: NSObject {
     // Public properties
     private(set) var isScanning = false
-    private(set) var scannedTagHash: String?
-    private(set) var lastError: String?
+    private(set) var scannedTagHash: String? {
+        didSet { if let scannedTagHash { finishScan(.success(scannedTagHash)) } }
+    }
+    private(set) var lastError: String? {
+        didSet { if let lastError { finishScan(.failure(NFCScanFailure(message: lastError))) } }
+    }
+
+    /// Pending `scanTagId()` call, resumed by the first tag ID or error.
+    private var scanContinuation: CheckedContinuation<String, Error>?
     
     // Private properties
     private var session: NFCReaderSession?
@@ -188,6 +200,26 @@ class NFCManager: NSObject {
         }
     }
     
+    /// Scans one tag and returns its ID: the linked record's ID for a Sonex
+    /// tag, a fresh ID for a blank tag (see `SpinTag`). Throws on cancel,
+    /// timeout or a read error.
+    @MainActor
+    func scanTagId() async throws -> String {
+        guard isAvailable else { throw NFCError.unavailable }
+        finishScan(.failure(NFCError.scanCancelled))   // never leave an older caller hanging
+        return try await withCheckedThrowingContinuation { continuation in
+            scanContinuation = continuation
+            startScanning()
+            if !isScanning { finishScan(.failure(NFCScanFailure(message: lastError ?? "NFC isn't available."))) }
+        }
+    }
+
+    private func finishScan(_ result: Result<String, Error>) {
+        guard let continuation = scanContinuation else { return }
+        scanContinuation = nil
+        continuation.resume(with: result)
+    }
+
     func stopScanning() {
         print("🛑 NFCManager: Stopping scan...")
         session?.invalidate()
@@ -242,27 +274,12 @@ class NFCManager: NSObject {
     }
     
     private func generateTagHash(from message: NFCNDEFMessage) -> String {
-        // Create a hash from the tag's data for identification
-        var hashString = ""
-        
-        for record in message.records {
-            hashString += record.type.description
-            hashString += record.payload.description
-        }
-        
-        // If no meaningful data, use a timestamp-based fallback
-        if hashString.isEmpty {
-            hashString = "\(Date().timeIntervalSince1970)"
-        }
-        
-        return String(hashString.hashValue)
+        SpinTag.tagId(from: message)
     }
-    
+
+    /// Blank (or unreadable) tag: a fresh ID to link and write.
     private func generateFallbackTagHash() -> String {
-        // Generate a hash for tags without NDEF data
-        let timestamp = Date().timeIntervalSince1970
-        let randomComponent = Int.random(in: 1000...9999)
-        return "sonex_spinTag_\(Int(timestamp))_\(randomComponent)"
+        SpinTag.newTagId()
     }
     
     // MARK: - Writing Functions
@@ -399,6 +416,7 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
         
         DispatchQueue.main.async {
             self.isScanning = false
+            defer { self.finishScan(.failure(NFCError.scanCancelled)) }   // no-op if already finished
             
             if let nfcError = error as? NFCReaderError {
                 print("🔍 NFC Error Code: \(nfcError.code.rawValue)")
