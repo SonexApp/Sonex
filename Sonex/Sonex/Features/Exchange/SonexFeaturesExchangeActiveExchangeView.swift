@@ -26,6 +26,8 @@ private final class ActiveExchangeViewModel {
     let currentUserId: String           // sonex user id (profiles.id)
     var currentUser: SonexUser?
     var counterparty: SonexUser?
+    /// Message being reported from its context menu (SNX-29).
+    var reportingMessage: SonexMessage?
 
     // MARK: Stats
     var currentUserStats: UserStats?
@@ -266,6 +268,7 @@ struct ActiveExchangeView: View {
 
     @State private var vm: ActiveExchangeViewModel
     @State private var scrollProxy: ScrollViewProxy?
+    @Environment(\.dismiss) private var dismiss
 
     private let db = SonexDBManager.shared
 
@@ -322,6 +325,18 @@ struct ActiveExchangeView: View {
         }
         .navigationTitle("Exchange")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if let counterparty = vm.counterparty {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // Blocking closes this exchange server-side.
+                    UserSafetyMenu(user: counterparty) { dismiss() }
+                }
+            }
+        }
+        .sheet(item: $vm.reportingMessage) { message in
+            ReportSheet(target: .message, targetId: message.id,
+                        subject: "message from @\(vm.counterparty?.username ?? "user")")
+        }
         .onAppear { PushNotifications.shared.visibleExchangeId = vm.exchange.id }
         .onDisappear {
             if PushNotifications.shared.visibleExchangeId == vm.exchange.id {
@@ -653,7 +668,8 @@ struct ActiveExchangeView: View {
                 ForEach(vm.messages) { message in
                     MessageBubble(
                         message: message,
-                        currentUserId: currentUserId
+                        currentUserId: currentUserId,
+                        onReport: { vm.reportingMessage = message }
                     )
                     .id(message.id)
                 }
@@ -748,9 +764,7 @@ struct ActiveExchangeView: View {
     }
 
     private func avatarColor(for user: SonexUser?) -> Color {
-        let colors: [Color] = [.orange, .green, .blue, .purple, .pink, .cyan, .mint, .indigo, Color.sonexAmber]
-        let hash = abs((user?.id ?? "").hashValue)
-        return colors[hash % colors.count]
+        Color.avatar(for: user?.id ?? "")
     }
 }
 
@@ -759,6 +773,8 @@ struct ActiveExchangeView: View {
 private struct MessageBubble: View {
     let message: SonexMessage
     let currentUserId: String
+    /// Long-press → Report, on the other person's messages.
+    var onReport: () -> Void = {}
 
     private var isSystem: Bool { message.isSystem }
     private var isMe: Bool    { message.senderId == currentUserId }
@@ -798,6 +814,13 @@ private struct MessageBubble: View {
                 )
 
             if !isMe { Spacer(minLength: 48) }
+        }
+        .contextMenu {
+            if !isMe {
+                Button { onReport() } label: {
+                    Label("Report Message", systemImage: "exclamationmark.bubble")
+                }
+            }
         }
     }
 }

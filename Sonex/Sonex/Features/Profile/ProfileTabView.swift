@@ -22,7 +22,6 @@ struct ProfileTabView: View {
     @State private var showProfileCreation = false
     @State private var showingEditProfile = false
     @State private var showingSettingsMenu = false
-    @State private var showingDeleteAccountAlert = false
     
     // Stat overlays
     @State private var showingCratesOverlay = false
@@ -323,13 +322,9 @@ struct ProfileTabView: View {
                 onSignOut: {
                     showingSettingsMenu = false
                     showingSignOutAlert = true
-                },
-                onDeleteAccount: {
-                    showingSettingsMenu = false
-                    showingDeleteAccountAlert = true
                 }
             )
-            .presentationDetents([.medium])
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .alert("Sign Out", isPresented: $showingSignOutAlert) {
@@ -341,17 +336,6 @@ struct ProfileTabView: View {
             }
         } message: {
             Text("Are you sure you want to sign out?")
-        }
-        .alert("Delete Account", isPresented: $showingDeleteAccountAlert) {
-            Button("Cancel", role: .cancel) { }
-            Button("Delete Account", role: .destructive) {
-                Task {
-                    // Add delete account functionality here
-                    print("Delete account functionality to be implemented")
-                }
-            }
-        } message: {
-            Text("This action cannot be undone. All your data will be permanently deleted.")
         }
         .sheet(isPresented: $showingCratesOverlay) {
             CratesOverlayView()
@@ -1723,12 +1707,7 @@ struct UserSearchResultView: View {
     }
     
     private var avatarColor: Color {
-        let colors: [Color] = [
-            Color.orange, Color.green, Color.blue, Color.purple, 
-            Color.pink, Color.cyan, Color.mint, Color.indigo
-        ]
-        let index = abs(user.username.hashValue) % colors.count
-        return colors[index]
+        Color.avatar(for: user.id)
     }
 }
 
@@ -1883,107 +1862,6 @@ struct EditProfileView: View {
         }
         
         isLoading = false
-    }
-}
-
-// MARK: - Settings Menu View
-
-struct SettingsMenuView: View {
-    let onSignOut: () -> Void
-    let onDeleteAccount: () -> Void
-    
-    var body: some View {
-        NavigationView {
-            ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
-                
-                VStack(spacing: 24) {
-                    // Header
-                    VStack(spacing: 16) {
-                        Image(systemName: "gearshape.fill")
-                            .font(.system(size: 36))
-                            .foregroundStyle(Color.sonexAmber)
-                        
-                        Text("Settings")
-                            .font(.title2)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.top, 40)
-                    
-                    VStack(spacing: 16) {
-                        // Privacy Policy Button
-                        Button {
-                            if let url = URL(string: "https://sonex.app/privacy") {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            HStack {
-                                Image(systemName: "hand.raised.fill")
-                                    .foregroundStyle(Color.sonexAmber)
-                                
-                                Text("Privacy Policy")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(.white)
-                                
-                                Spacer()
-                                
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(.white.opacity(0.6))
-                            }
-                            .padding(16)
-                            .background(Color.sonexSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        
-                        // Sign Out Button
-                        Button {
-                            onSignOut()
-                        } label: {
-                            HStack {
-                                Image(systemName: "rectangle.portrait.and.arrow.right")
-                                    .foregroundStyle(Color.orange)
-                                
-                                Text("Sign Out")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(.white)
-                                
-                                Spacer()
-                            }
-                            .padding(16)
-                            .background(Color.sonexSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        
-                        // Delete Account Button
-                        Button {
-                            onDeleteAccount()
-                        } label: {
-                            HStack {
-                                Image(systemName: "trash.fill")
-                                    .foregroundStyle(Color.red)
-                                
-                                Text("Delete Account")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(.white)
-                                
-                                Spacer()
-                            }
-                            .padding(16)
-                            .background(Color.sonexSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                    }
-                    .padding(.horizontal, 32)
-                    
-                    Spacer()
-                }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
-        }
     }
 }
 
@@ -2161,7 +2039,11 @@ struct ProfileCreationView: View {
                 )
                 try await dbManager.updateProfile(updatePayload)
             }
-            
+
+            // They agreed to the Terms + Privacy Policy at sign-up (SNX-28);
+            // record it now that the profile row exists. If this fails, the
+            // Terms screen asks again on the next launch.
+            try? await dbManager.acceptTerms()
             onComplete()
         } catch {
             errorMessage = error.localizedDescription

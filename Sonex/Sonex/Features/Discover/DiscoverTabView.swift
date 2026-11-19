@@ -444,6 +444,14 @@ struct DiscoverPostDetailView: View {
     @State private var showingReportClosedConfirm = false
     @State private var isReportingClosed = false
     @State private var actionError: String?
+    @State private var viewerId: String?
+    @State private var showingReport = false
+
+    /// Other people's posts can be reported (SNX-29).
+    private var canReport: Bool {
+        guard let viewerId else { return false }
+        return post.authorId != viewerId
+    }
     
     var body: some View {
         NavigationStack {
@@ -498,11 +506,27 @@ struct DiscoverPostDetailView: View {
                         dismiss()
                     }
                 }
+                if canReport {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Menu {
+                            Button { showingReport = true } label: {
+                                Label("Report Post", systemImage: "exclamationmark.bubble")
+                            }
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                        }
+                        .accessibilityLabel("More options")
+                    }
+                }
+            }
+            .sheet(isPresented: $showingReport) {
+                ReportSheet(target: .post, targetId: post.id, subject: post.title ?? post.type.displayName)
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .task {
+            viewerId = try? await dbManager.getCurrentSonexUserId()
             await loadPostDetails()
             if post.type.isPermanentVenue {
                 hasReportedClosed = await dbManager.hasReportedVenueClosed(postId: post.id)
@@ -520,14 +544,7 @@ struct DiscoverPostDetailView: View {
         } message: {
             Text("The Sonex team will check and remove it from the map if it has closed.")
         }
-        .alert("Something went wrong", isPresented: Binding(
-            get: { actionError != nil },
-            set: { if !$0 { actionError = nil } }
-        )) {
-            Button("OK", role: .cancel) { actionError = nil }
-        } message: {
-            Text(actionError ?? "")
-        }
+        .errorAlert($actionError)
         .sheet(isPresented: $showingRSVPSheet) {
             RSVPView(
                 post: post,

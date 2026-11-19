@@ -15,6 +15,7 @@ struct RootView: View {
     @State private var showingAlbumDetails = false
     @State private var detailsVinyl: VinylEntry?
     @State private var isAppActive = true
+    @State private var showingTermsAcceptance = false
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -43,7 +44,11 @@ struct RootView: View {
             handleIncomingURL(url)
         }
         .task {
+            showingTermsAcceptance = await dbManager.needsTermsAcceptance()
             await PushNotifications.shared.enable()
+        }
+        .fullScreenCover(isPresented: $showingTermsAcceptance) {
+            TermsAcceptanceView { showingTermsAcceptance = false }
         }
         .onReceive(NotificationCenter.default.publisher(for: .pushNavigation)) { _ in
             if let tab = PushNotifications.shared.pendingDestination {

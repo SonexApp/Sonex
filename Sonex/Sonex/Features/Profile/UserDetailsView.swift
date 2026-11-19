@@ -121,6 +121,14 @@ struct UserDetailsView: View {
         .navigationTitle(userProfile?.username ?? "User Profile")
         .navigationBarTitleDisplayMode(.inline)
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            if let userProfile, currentUser != nil, !isCurrentUser {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // Report / block (SNX-29). Blocking leaves the profile.
+                    UserSafetyMenu(user: userProfile) { dismiss() }
+                }
+            }
+        }
         .onAppear {
             Task {
                 await loadAllData()
@@ -163,13 +171,7 @@ extension UserDetailsView {
     }
     
     private func avatarColor(for user: SonexUser) -> Color {
-        let colors: [Color] = [
-            Color.orange, Color.green, Color.blue, Color.purple,
-            Color.pink, Color.cyan, Color.mint, Color.indigo,
-            Color.sonexAmber
-        ]
-        let index = abs(user.username.hashValue) % colors.count
-        return colors[index]
+        Color.avatar(for: user.id)
     }
     
     private var followButton: some View {

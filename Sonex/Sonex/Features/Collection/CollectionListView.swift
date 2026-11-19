@@ -60,6 +60,17 @@ struct CollectionListView: View {
             Color.sonexCharcoal.ignoresSafeArea()
             
             VStack(spacing: 0) {
+                if !SonexDBManager.shared.isOnline {
+                    // REQ-17: the collection and covers work offline; other tabs need a connection.
+                    Label("Offline — showing your saved collection", systemImage: "wifi.slash")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.white.opacity(0.8))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(Color.white.opacity(0.08))
+                        .accessibilityAddTraits(.isStaticText)
+                }
+
                 // Header with stats
                 VStack(spacing: 8) {
                     HStack(spacing: 16) {
@@ -89,7 +100,7 @@ struct CollectionListView: View {
                         TextField("Search your collection...", text: $searchText)
                             .sonexFieldStyle()
                             .foregroundColor(.white)
-                            .onChange(of: searchText) { _ in
+                            .onChange(of: searchText) {
                                 performSearchWithDebounce()
                             }
                     }
@@ -399,15 +410,13 @@ struct SearchResultRowView: View {
                     )
                     .overlay {
                         if let coverArtUrl = result.vinyl.coverArtUrl, !coverArtUrl.isEmpty {
-                            AsyncImage(url: URL(string: coverArtUrl)) { image in
-                                image
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fill)
-                            } placeholder: {
+                            // Disk-cached so search results show covers offline (SNX-30).
+                            CachedAsyncImageView(url: coverArtUrl) {
                                 Image(systemName: "music.note")
                                     .font(.title3)
                                     .foregroundColor(.white.opacity(0.4))
                             }
+                            .aspectRatio(contentMode: .fill)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         } else {
                             Image(systemName: "music.note")

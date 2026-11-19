@@ -140,3 +140,17 @@ extension ShapeStyle where Self == Color {
     /// Convenient access to Sonex surface color
     static var sonexSurface: Color { Color.sonexSurface }
 }
+// MARK: - Avatar color
+
+extension Color {
+    private static let avatarPalette: [Color] = [
+        .orange, .green, .blue, .purple, .pink, .cyan, .mint, .indigo, .sonexAmber
+    ]
+
+    /// A user's avatar color: the same on every launch and every screen.
+    /// (`hashValue` is randomized per launch, and `abs(Int.min)` traps.)
+    static func avatar(for userId: String) -> Color {
+        let sum = userId.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0x7fffffff }
+        return avatarPalette[sum % avatarPalette.count]
+    }
+}

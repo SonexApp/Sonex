@@ -20,6 +20,8 @@ struct AuthView: View {
     @State private var isLoading = false
     @State private var errorMessage: String? = nil
     @State private var isSignUpMode = false
+    /// REQ-27: Terms of Service + Privacy Policy accepted before signing up.
+    @State private var acceptedTerms = false
     @State private var showProfileCreation = false
     @State private var profileCreationCompleted = false
     @State private var showEmailConfirmation = false
@@ -73,6 +75,11 @@ struct AuthView: View {
                     }
                 }
                 .padding(.horizontal, 32)
+
+                if isSignUpMode {
+                    TermsConsentRow(isAccepted: $acceptedTerms)
+                        .padding(.horizontal, 32)
+                }
 
                 // Validation Messages
                 if isSignUpMode && !confirmPassword.isEmpty && !passwordsMatch {
@@ -170,7 +177,7 @@ struct AuthView: View {
     
     private var isFormInvalid: Bool {
         if isSignUpMode {
-            return email.isEmpty || password.isEmpty || confirmPassword.isEmpty || !passwordsMatch
+            return email.isEmpty || password.isEmpty || confirmPassword.isEmpty || !passwordsMatch || !acceptedTerms
         } else {
             return email.isEmpty || password.isEmpty
         }

@@ -471,11 +471,7 @@ private struct ActiveExchangeRow: View {
     }
 
     private var avatarColor: Color {
-        let colors: [Color] = [
-            .orange, .green, .blue, .purple, .pink, .cyan, .mint, .indigo, .sonexAmber
-        ]
-        let hash = abs((counterparty?.id ?? "").hashValue)
-        return colors[hash % colors.count]
+        Color.avatar(for: counterparty?.id ?? "")
     }
 }
 

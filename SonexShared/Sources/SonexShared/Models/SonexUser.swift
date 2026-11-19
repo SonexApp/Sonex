@@ -10,6 +10,8 @@ public struct SonexUser: Codable, Identifiable {
     public var neighborhood: String?
     public var isSignature: Bool
     public let createdAt: String?
+    /// Version of the Terms + Privacy Policy last accepted (SNX-28); set by the server.
+    public var termsVersion: String?
     
     public init(
         id: String,
@@ -40,6 +42,7 @@ public struct SonexUser: Codable, Identifiable {
         case avatarUrl   = "avatar_url"
         case isSignature = "is_signature"
         case createdAt   = "created_at"
+        case termsVersion = "terms_version"
     }
 }
 //

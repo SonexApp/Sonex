@@ -5,6 +5,7 @@ import SonexShared
 import Foundation
 import Network
 import CoreLocation
+import CryptoKit
 
 struct UserProfilePayload: Encodable {
     var username: String
@@ -152,16 +153,27 @@ class ImageCacheManager {
     private let memoryCache = NSCache<NSString, UIImage>()
     private let fileManager = FileManager.default
     private let cacheDirectory: URL
-    private let maxCacheSize: Int = 100 * 1024 * 1024 // 100MB
-    private let maxCacheAge: TimeInterval = 7 * 24 * 60 * 60 // 7 days
+    private let maxCacheSize: Int = 150 * 1024 * 1024 // 150MB, oldest-used removed first
+    /// Unused for this long → removed. Reads refresh the date, so covers you
+    /// look at stay available offline (REQ-17 / SNX-30).
+    private let maxCacheAge: TimeInterval = 60 * 24 * 60 * 60 // 60 days
     
     private init() {
-        // Create cache directory in Documents folder
-        let documentsDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        cacheDirectory = documentsDirectory.appendingPathComponent("ImageCache")
-        
-        // Create cache directory if it doesn't exist
-        try? fileManager.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        // Application Support, excluded from iCloud backup: the system won't
+        // purge it like Caches (offline covers must survive), and re-downloadable
+        // images don't belong in the user's backup.
+        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
+        var directory = support.appendingPathComponent("ImageCache", isDirectory: true)
+        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? directory.setResourceValues(values)
+        cacheDirectory = directory
+
+        // The old cache lived in Documents (backed up) with per-launch keys; drop it.
+        let legacy = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
+            .appendingPathComponent("ImageCache")
+        try? fileManager.removeItem(at: legacy)
         
         // Configure memory cache
         memoryCache.countLimit = 100 // Maximum number of images in memory
@@ -275,7 +287,9 @@ class ImageCacheManager {
             try? fileManager.removeItem(at: fileURL)
             return nil
         }
-        
+
+        // Mark as recently used (expiry and size cleanup go by this date).
+        try? fileManager.setAttributes([.modificationDate: Date()], ofItemAtPath: fileURL.path)
         return image
     }
     
@@ -374,8 +388,10 @@ class ImageCacheManager {
         return totalSize
     }
     
+    /// Stable file name for a URL. (`String.hashValue` changes every launch,
+    /// which made every relaunch miss the disk cache — SNX-30.)
     private func hashString(_ string: String) -> String {
-        return String(string.hashValue)
+        SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 }
 
@@ -933,6 +949,13 @@ class SonexDBManager {
     func signOut() async throws {
         await PushNotifications.shared.signOutCleanup()
         try await supabase.auth.signOut()
+        await clearSessionCache()
+    }
+
+    /// Ends the session on this device only (no server call) and wipes local
+    /// caches. Used after account deletion, when the server session is gone.
+    func endLocalSession() async {
+        try? await supabase.auth.signOut(scope: .local)
         await clearSessionCache()
     }
     
@@ -2202,17 +2225,27 @@ extension SonexDBManager {
         
         do {
             let currentSonexUserId = try await getCurrentSonexUserId()
-            
-            // Search for users by username or display name
-            // Using ilike for case-insensitive matching
-            let users: [SonexUser] = try await supabase
+
+            // Characters with meaning in a PostgREST filter can't come from user
+            // text, or a search like "a,b" would change the query itself.
+            let safe = String(query.unicodeScalars.filter {
+                CharacterSet.alphanumerics.contains($0) || " ._-'".unicodeScalars.contains($0)
+            }).trimmingCharacters(in: .whitespaces)
+            guard safe.count >= 2 else { return [] }
+
+            // Username or display name, case-insensitive. Excludes yourself
+            // (by users.id — the old check compared it with the auth id) and
+            // anyone on either side of a block (SNX-29).
+            let hidden = await hiddenUserIds()
+            let matches: [SonexUser] = try await supabase
                 .from("users")
                 .select("*")
-                .or("username.ilike.%\(query)%,display_name.ilike.%\(query)%")
-                .neq("user_id", value: currentSonexUserId) // Exclude current user
-                .limit(limit)
+                .or("username.ilike.*\(safe)*,display_name.ilike.*\(safe)*")
+                .neq("id", value: currentSonexUserId)
+                .limit(limit + hidden.count)
                 .execute()
                 .value
+            let users = Array(matches.filter { !hidden.contains($0.id) }.prefix(limit))
             
             print("✅ [searchUsers] Found \(users.count) users matching query")
             return users
