@@ -175,11 +175,8 @@ struct AlbumDetailsView: View {
     private var albumArtworkSection: some View {
         VStack(spacing: 16) {
             ZStack(alignment: .topTrailing) {
-                AsyncImage(url: CoverArtURL.display(vinyl.coverArtUrl)) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } placeholder: {
+                // Disk-cached so the cover shows offline (SNX-30).
+                CachedAsyncImageView(url: vinyl.coverArtUrl) {
                     RoundedRectangle(cornerRadius: 12)
                         .fill(Color.gray.opacity(0.3))
                         .overlay {
@@ -194,6 +191,7 @@ struct AlbumDetailsView: View {
                             }
                         }
                 }
+                .scaledToFill()
                 .frame(width: 350, height: 350)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .id(imageRefreshId) // Force refresh when ID changes

@@ -789,16 +789,12 @@ struct SingleCrateView: View {
         }
     }
 
+    /// Through the shared disk cache (SNX-30), so covers show offline and
+    /// large Cover Art Archive images load as thumbnails.
     private func downloadImage(from urlString: String) async -> UIImage? {
-        guard let url = URL(string: urlString) else { return nil }
-        do {
-            let (data, _) = try await URLSession.shared.data(from: url)
-            return UIImage(data: data)
-        } catch {
-            print("Image download failed (\(urlString)): \(error)")
-            return nil
-        }
+        await dbManager.getCachedCoverArt(for: urlString)
     }
+
 }
 
 // MARK: - AnyView helper (avoids erasing return type warnings)

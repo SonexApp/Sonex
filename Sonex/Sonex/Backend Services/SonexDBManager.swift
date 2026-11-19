@@ -1297,42 +1297,10 @@ extension SonexDBManager {
     func createCrate(named name: String, sortOrder: Int = 0, forSale: Bool = false) async throws -> Crate {
         guard userID != nil else { throw SonexDBError.notAuthenticated }
         
-        // If offline, queue the operation and create optimistic crate
-        if !isOnline {
-            let optimisticCrate = Crate(
-                owner_id: try await getCurrentSonexUserId(),
-                name: name,
-                sortOrder: sortOrder,
-                createdAt: ISO8601DateFormatter().string(from: Date()),
-                for_sale: forSale
-            )
-            
-            // Add to cache optimistically
-            var currentCrates = _cachedCrates ?? []
-            currentCrates.append(optimisticCrate)
-            currentCrates.sort { $0.sortOrder < $1.sortOrder }
-            await updateCratesCache(currentCrates)
-            
-            // Queue for server sync
-            struct CreateCratePayload: Codable {
-                let name: String
-                let sortOrder: Int
-                let forSale: Bool
-                let tempId: String
-            }
-            
-            if let data = try? JSONEncoder().encode(CreateCratePayload(name: name, sortOrder: sortOrder, forSale: forSale, tempId: optimisticCrate.id)) {
-                let operation = PendingOperation(
-                    type: .createCrate,
-                    timestamp: Date(),
-                    data: data
-                )
-                cacheManager.addPendingOperation(operation)
-            }
-            
-            notifyProfileStatsChanged()
-            return optimisticCrate
-        }
+        // Offline is read-only (D-26: only the collection list and covers work
+        // offline). Creating a crate used to be queued and reported as success,
+        // so the user saw no error (device test, Nov 19); now it says why.
+        guard isOnline else { throw SonexDBError.noNetworkConnection }
         
         let sonexUserId = try await getCurrentSonexUserId()
         

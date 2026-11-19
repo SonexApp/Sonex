@@ -92,6 +92,7 @@ struct ExchangeTabView: View {
     @State private var navigationPath = NavigationPath()
 
     @Environment(TabRouter.self) private var router
+    @Environment(\.scenePhase) private var scenePhase
     private let db = SonexDBManager.shared
 
     var body: some View {
@@ -156,6 +157,21 @@ struct ExchangeTabView: View {
                     vm.currentSonexUserId = try? await db.getCurrentSonexUserId()
                 }
                 await subscribeRealtime()
+            }
+            // Every tab stays alive (TabContentRouter), so the load task above
+            // runs once, and Realtime drops while the app is in the background.
+            // Reload when the tab is shown, when the app returns to the
+            // foreground, and when a notification opens it (device test, Nov 19).
+            .onChange(of: router.selectedTab) { _, tab in
+                if tab == .exchange { Task { await vm.loadActiveExchanges() } }
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active && router.selectedTab == .exchange {
+                    Task { await vm.loadActiveExchanges() }
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .pushNavigation)) { _ in
+                Task { await vm.loadActiveExchanges() }
             }
             .onDisappear {
                 Task {
