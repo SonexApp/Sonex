@@ -15,146 +15,84 @@ class MusicBrainzAPIManager {
     private let userAgent = "Sonex/1.0 (contact@sonexapp.com)"
     
     private init() {}
+
+    /// MusicBrainz allows about one request per second per client; going faster
+    /// gets 503s. Searches wait their turn instead of failing.
+    private var nextSearchAllowedAt = Date.distantPast
     
     // MARK: - Search Methods
-    
+
+    /// GET a MusicBrainz search endpoint. Query values go through URLComponents,
+    /// so user text (e.g. "Simon & Garfunkel") can't break or add URL parameters.
+    private func search<T: Decodable>(_ entity: String, query: String, limit: Int) async throws -> T {
+        var components = URLComponents(string: "\(baseURL)/\(entity)")
+        components?.queryItems = [
+            URLQueryItem(name: "query", value: query),
+            URLQueryItem(name: "fmt", value: "json"),
+            URLQueryItem(name: "limit", value: String(limit)),
+        ]
+        guard let url = components?.url else { throw MusicBrainzError.invalidURL }
+
+        let wait = nextSearchAllowedAt.timeIntervalSinceNow
+        nextSearchAllowedAt = max(nextSearchAllowedAt, Date()).addingTimeInterval(1.1)
+        if wait > 0 { try await Task.sleep(for: .seconds(wait)) }
+
+        var request = URLRequest(url: url)
+        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+
+        var (data, response) = try await URLSession.shared.data(for: request)
+        if (response as? HTTPURLResponse)?.statusCode == 503 {
+            // Rate-limited: back off once, then give up (callers fall back to Apple Music).
+            try await Task.sleep(for: .milliseconds(1500))
+            (data, response) = try await URLSession.shared.data(for: request)
+        }
+        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
+            throw MusicBrainzError.networkError
+        }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Artist-name suggestions (AlbumInfoView autocomplete).
     func searchArtists(query: String) async throws -> [MusicBrainzArtist] {
-        guard !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return []
-        }
-        
-        let encodedQuery = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let urlString = "\(baseURL)/artist?query=artist:\(encodedQuery)&fmt=json&limit=10"
-        
-        guard let url = URL(string: urlString) else {
-            throw MusicBrainzError.invalidURL
-        }
-        
-        var request = URLRequest(url: url)
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else {
-            throw MusicBrainzError.networkError
-        }
-        
-        let searchResult = try JSONDecoder().decode(MusicBrainzArtistSearchResult.self, from: data)
-        return searchResult.artists
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        let result: MusicBrainzArtistSearchResult = try await search(
+            "artist", query: "artist:(\(RecordSearchQuery.luceneEscaped(trimmed)))", limit: 10)
+        return result.artists
     }
-    
+
+    /// One search bar (SNX-19): matches the text as an album, an artist, or
+    /// both at once. See `RecordSearchQuery.luceneReleaseQuery` for the clauses.
+    func searchReleases(matching query: RecordSearchQuery, limit: Int = 40) async throws -> [MusicBrainzRelease] {
+        guard query.isSearchable else { return [] }
+        let result: MusicBrainzReleaseSearchResult = try await search(
+            "release", query: query.luceneReleaseQuery, limit: limit)
+        return result.releases
+    }
+
+    /// Exact lookup when both artist and album are already known (AlbumInfoView
+    /// fills in year / label / MusicBrainz id for the chosen record).
     func searchReleases(artist: String, title: String) async throws -> [MusicBrainzRelease] {
-        guard !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return []
-        }
-        
-        let encodedArtist = artist.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let encodedTitle = title.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let urlString = "\(baseURL)/release?query=artist:\(encodedArtist)%20AND%20release:\(encodedTitle)&fmt=json&limit=10"
-        
-        guard let url = URL(string: urlString) else {
-            throw MusicBrainzError.invalidURL
-        }
-        
-        var request = URLRequest(url: url)
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else {
-            throw MusicBrainzError.networkError
-        }
-        
-        let searchResult = try JSONDecoder().decode(MusicBrainzReleaseSearchResult.self, from: data)
-        return searchResult.releases
-    }
-    
-    /// Search releases by artist name only — returns all releases by artists matching `query`.
-    func searchReleasesByArtist(_ query: String) async throws -> [MusicBrainzRelease] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        // Lucene: artist:<query> — no release constraint, so all releases by that artist surface.
-        let urlString = "\(baseURL)/release?query=artist:\(encoded)&fmt=json&limit=25"
-
-        guard let url = URL(string: urlString) else { throw MusicBrainzError.invalidURL }
-
-        var request = URLRequest(url: url)
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            throw MusicBrainzError.networkError
-        }
-
-        return try JSONDecoder().decode(MusicBrainzReleaseSearchResult.self, from: data).releases
+        let artist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !artist.isEmpty, !title.isEmpty else { return [] }
+        let lucene = "artist:\"\(RecordSearchQuery.luceneEscaped(artist))\" AND release:\"\(RecordSearchQuery.luceneEscaped(title))\""
+        let result: MusicBrainzReleaseSearchResult = try await search("release", query: lucene, limit: 10)
+        return result.releases
     }
 
-    /// Search releases by album title only — matches the release title field directly.
-    func searchReleasesByTitle(_ query: String) async throws -> [MusicBrainzRelease] {
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return [] }
-
-        let encoded = trimmed.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        // Lucene: release:<query> — no artist constraint.
-        let urlString = "\(baseURL)/release?query=release:\(encoded)&fmt=json&limit=25"
-
-        guard let url = URL(string: urlString) else { throw MusicBrainzError.invalidURL }
-
-        var request = URLRequest(url: url)
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-
-        let (data, response) = try await URLSession.shared.data(for: request)
-        guard let httpResponse = response as? HTTPURLResponse, httpResponse.statusCode == 200 else {
-            throw MusicBrainzError.networkError
-        }
-
-        return try JSONDecoder().decode(MusicBrainzReleaseSearchResult.self, from: data).releases
-    }
-    
+    /// Album-title suggestions for a known artist (AlbumInfoView autocomplete),
+    /// one entry per distinct title.
     func searchAlbumTitles(artist: String, titleQuery: String) async throws -> [MusicBrainzRelease] {
-        guard !artist.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              !titleQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return []
-        }
-        
-        let encodedArtist = artist.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let encodedTitle = titleQuery.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        let urlString = "\(baseURL)/release?query=artist:\(encodedArtist)%20AND%20release:\(encodedTitle)*&fmt=json&limit=8"
-        
-        guard let url = URL(string: urlString) else {
-            throw MusicBrainzError.invalidURL
-        }
-        
-        var request = URLRequest(url: url)
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
-        
-        let (data, response) = try await URLSession.shared.data(for: request)
-        
-        guard let httpResponse = response as? HTTPURLResponse,
-              httpResponse.statusCode == 200 else {
-            throw MusicBrainzError.networkError
-        }
-        
-        let searchResult = try JSONDecoder().decode(MusicBrainzReleaseSearchResult.self, from: data)
-        
-        // Remove duplicates by title and sort by relevance
-        var uniqueTitles = Set<String>()
-        var uniqueReleases: [MusicBrainzRelease] = []
-        
-        for release in searchResult.releases {
-            let title = release.title.lowercased()
-            if !uniqueTitles.contains(title) {
-                uniqueTitles.insert(title)
-                uniqueReleases.append(release)
-            }
-        }
-        
-        return uniqueReleases
+        let artist = artist.trimmingCharacters(in: .whitespacesAndNewlines)
+        let title = titleQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !artist.isEmpty, !title.isEmpty else { return [] }
+
+        let lucene = "artist:\"\(RecordSearchQuery.luceneEscaped(artist))\" AND release:\(RecordSearchQuery.luceneEscaped(title))*"
+        let result: MusicBrainzReleaseSearchResult = try await search("release", query: lucene, limit: 8)
+
+        var seenTitles = Set<String>()
+        return result.releases.filter { seenTitles.insert($0.title.lowercased()).inserted }
     }
     
     func getReleaseDetails(releaseId: String) async throws -> MusicBrainzReleaseDetail {
@@ -375,12 +313,15 @@ struct MusicBrainzRelease: Codable, Identifiable, Equatable {
     let artistCredit: [MusicBrainzArtistCredit]
     let textRepresentation: MusicBrainzTextRepresentation?
     let barcode: String?
+    let releaseGroup: MusicBrainzReleaseGroup?
+    let media: [MusicBrainzMedium]?
     
     enum CodingKeys: String, CodingKey {
-        case id, title, date, country, barcode
+        case id, title, date, country, barcode, media
         case labelInfo = "label-info"
         case artistCredit = "artist-credit"
         case textRepresentation = "text-representation"
+        case releaseGroup = "release-group"
     }
     
     var artistName: String {
@@ -466,9 +407,24 @@ struct MusicBrainzMedia: Codable {
 
 // MARK: - Release Group Models
 
-struct MusicBrainzReleaseGroup: Codable {
+struct MusicBrainzReleaseGroup: Codable, Equatable {
     let id: String
     let title: String?
+    /// "Album", "Single", "EP", … (present in search results)
+    let primaryType: String?
+    /// e.g. ["Live"], ["Compilation"]
+    let secondaryTypes: [String]?
+
+    enum CodingKeys: String, CodingKey {
+        case id, title
+        case primaryType = "primary-type"
+        case secondaryTypes = "secondary-types"
+    }
+}
+
+/// One medium of a release; only the format is used ("12\" Vinyl", "CD", …).
+struct MusicBrainzMedium: Codable, Equatable {
+    let format: String?
 }
 
 struct MusicBrainzReleaseWithGroup: Codable {

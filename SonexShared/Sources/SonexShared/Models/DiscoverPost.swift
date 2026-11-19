@@ -29,3 +29,21 @@ public struct DiscoverPost: Codable, Identifiable, Equatable {
 }
 
 
+
+// MARK: - Venue details
+
+extension DiscoverPost {
+    /// The venue's website from `metadata["website"]`, if one is stored.
+    /// Only http(s) links are returned, so a bad value can't open another
+    /// scheme (e.g. `javascript:` or a deep link into another app).
+    public var websiteURL: URL? {
+        guard let raw = metadata?["website"]?.value as? String else { return nil }
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let withScheme = trimmed.contains("://") ? trimmed : "https://\(trimmed)"
+        guard let url = URL(string: withScheme),
+              let scheme = url.scheme?.lowercased(), scheme == "https" || scheme == "http",
+              url.host?.isEmpty == false else { return nil }
+        return url
+    }
+}

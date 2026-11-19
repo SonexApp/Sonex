@@ -359,6 +359,16 @@ struct SingleCrateView: View {
                 placeholderFace
                     .aspectRatio(1, contentMode: .fit)
             }
+
+            // Stickers sit top-left; the selection circle is top-right.
+            VStack {
+                HStack {
+                    CoverStickers(vinyl: vinyl, isWishlisted: isWishlistCrate, size: 28)
+                    Spacer()
+                }
+                Spacer()
+            }
+            .padding(10)
             
             // Selection overlay
             if selectedVinyls.contains(vinyl.id) {
@@ -521,7 +531,11 @@ struct SingleCrateView: View {
             RoundedRectangle(cornerRadius: CrateStack.cornerRadius)
                 .strokeBorder(.white.opacity(0.08), lineWidth: 1)
         )
+        .coverStickers(CoverStickers(vinyl: vinyl, isWishlisted: isWishlistCrate, size: 40), inset: 10)
     }
+
+    /// Everything in the Wishlist crate is, by definition, wishlisted.
+    private var isWishlistCrate: Bool { crate.name == "Wishlist" }
 
     @ViewBuilder
     private var placeholderFace: some View {

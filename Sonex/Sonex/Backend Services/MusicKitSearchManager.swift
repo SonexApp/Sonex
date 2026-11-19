@@ -28,6 +28,12 @@ struct UnifiedSearchResult: Identifiable, Equatable {
     let artworkURL: URL?             // Only populated for MusicKit results
     let source: Source
 
+    /// Album vs. single / EP / compilation / live — used to rank studio albums first.
+    enum Kind: Equatable { case album, ep, single, compilation, live, unknown }
+    let kind: Kind
+    /// True when MusicBrainz lists a vinyl medium; nil when unknown (MusicKit).
+    let isVinyl: Bool?
+
     // MusicBrainz-specific fields (nil for MusicKit results)
     let musicBrainzRelease: MusicBrainzRelease?
 
@@ -63,41 +69,16 @@ final class MusicKitSearchManager {
 
     // MARK: - Search
 
-    /// Searches the Apple Music catalog for albums by *artist name*.
-    /// Returns up to `limit` `UnifiedSearchResult` values sorted newest-first.
-    func searchByArtist(_ query: String, limit: Int = 25) async -> [UnifiedSearchResult] {
-        guard isAuthorized, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return []
-        }
+    /// Searches the Apple Music catalog for albums matching free text — an
+    /// album title, an artist, or both ("olivia rodrigo guts"). Apple's own
+    /// ranking handles mixed terms; RecordSearchView re-ranks the merged list.
+    func searchAlbums(matching query: RecordSearchQuery, limit: Int = 25) async -> [UnifiedSearchResult] {
+        guard isAuthorized, query.isSearchable else { return [] }
         do {
-            var request = MusicCatalogSearchRequest(term: query, types: [Album.self])
+            var request = MusicCatalogSearchRequest(term: query.text, types: [Album.self])
             request.limit = limit
             let response = try await request.response()
-            return response.albums.compactMap { album -> UnifiedSearchResult? in
-                // Filter loosely: keep albums whose artist name contains the query token
-                guard album.artistName.localizedCaseInsensitiveContains(query) else { return nil }
-                return UnifiedSearchResult(from: album)
-            }
-        } catch {
-            return []
-        }
-    }
-
-    /// Searches the Apple Music catalog for albums by *title*.
-    /// Returns up to `limit` `UnifiedSearchResult` values sorted newest-first.
-    func searchByTitle(_ query: String, limit: Int = 25) async -> [UnifiedSearchResult] {
-        guard isAuthorized, !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            return []
-        }
-        do {
-            var request = MusicCatalogSearchRequest(term: query, types: [Album.self])
-            request.limit = limit
-            let response = try await request.response()
-            return response.albums.compactMap { album -> UnifiedSearchResult? in
-                // Filter loosely: keep albums whose title contains the query token
-                guard album.title.localizedCaseInsensitiveContains(query) else { return nil }
-                return UnifiedSearchResult(from: album)
-            }
+            return response.albums.map(UnifiedSearchResult.init(from:))
         } catch {
             return []
         }
@@ -124,6 +105,11 @@ private extension UnifiedSearchResult {
             label: album.recordLabelName,
             artworkURL: artURL,
             source: .musicKit,
+            kind: album.isSingle == true ? .single
+                : album.isCompilation == true ? .compilation
+                : album.title.hasSuffix(" - EP") ? .ep
+                : .album,
+            isVinyl: nil,
             musicBrainzRelease: nil,
             musicKitAlbumID: album.id
         )
@@ -133,6 +119,18 @@ private extension UnifiedSearchResult {
 // MARK: - MusicBrainzRelease → UnifiedSearchResult
 
 extension UnifiedSearchResult {
+    private static func kind(of group: MusicBrainzReleaseGroup?) -> Kind {
+        let secondary = group?.secondaryTypes ?? []
+        if secondary.contains("Live") { return .live }
+        if secondary.contains("Compilation") { return .compilation }
+        switch group?.primaryType {
+        case "Album": return .album
+        case "EP":    return .ep
+        case "Single": return .single
+        default:      return .unknown
+        }
+    }
+
     init(from release: MusicBrainzRelease) {
         let artistName = release.artistCredit.first?.name
             ?? release.artistCredit.first?.artist?.name
@@ -146,36 +144,12 @@ extension UnifiedSearchResult {
             label: release.labelName,
             artworkURL: nil,
             source: .musicBrainz,
+            kind: Self.kind(of: release.releaseGroup),
+            isVinyl: release.media.map { media in
+                media.contains { $0.format?.localizedCaseInsensitiveContains("vinyl") == true }
+            },
             musicBrainzRelease: release,
             musicKitAlbumID: nil
         )
-    }
-}
-
-// MARK: - Merge helper
-
-extension [UnifiedSearchResult] {
-    /// Merges a MusicKit list and a MusicBrainz list, de-duplicating by
-    /// case-insensitive (title + artist) pairs.  MusicKit results come first
-    /// since they carry richer metadata (artwork, label).
-    static func merged(
-        musicKit: [UnifiedSearchResult],
-        musicBrainz: [UnifiedSearchResult]
-    ) -> [UnifiedSearchResult] {
-        var seen = Set<String>()
-        var output: [UnifiedSearchResult] = []
-
-        func deduplicated(_ results: [UnifiedSearchResult]) {
-            for result in results {
-                let key = "\(result.title.lowercased())|\(result.artist.lowercased())"
-                if seen.insert(key).inserted {
-                    output.append(result)
-                }
-            }
-        }
-
-        deduplicated(musicKit)
-        deduplicated(musicBrainz)
-        return output
     }
 }

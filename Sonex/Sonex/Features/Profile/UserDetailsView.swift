@@ -582,7 +582,7 @@ struct UserDiscoverPostPreviewCard: View {
         VStack(alignment: .leading, spacing: 8) {
             // Header with type
             HStack(spacing: 4) {
-                Image(systemName: post.type.iconName)
+                Image(systemName: post.type.icon)
                     .font(.caption)
                     .foregroundStyle(post.type.color)
                 
@@ -683,7 +683,7 @@ struct UserRSVPPostPreviewCard: View {
             // Header with type and RSVP status
             HStack {
                 HStack(spacing: 4) {
-                    Image(systemName: postWithRSVP.post.type.iconName)
+                    Image(systemName: postWithRSVP.post.type.icon)
                         .font(.caption)
                         .foregroundStyle(postWithRSVP.post.type.color)
                     

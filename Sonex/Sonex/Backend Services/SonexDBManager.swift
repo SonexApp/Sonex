@@ -1605,10 +1605,6 @@ extension SonexDBManager {
             print("🖼️ [preloadUserData] Preloading cover art images...")
             await preloadCoverArtForAllCrates(cratesWithCounts.map { $0.asCrate })
             
-            // 6. Preload discover posts for better discover tab experience
-            print("🗺️ [preloadUserData] Preloading discover posts...")
-            await preloadDiscoverData()
-            
             print("✅ [preloadUserData] Successfully preloaded all user data")
             
         } catch {
@@ -1617,17 +1613,6 @@ extension SonexDBManager {
         }
     }
     
-    /// Preloads discover posts for better initial experience
-    private func preloadDiscoverData() async {
-        do {
-            // Fetch a small initial set of discover posts without location filtering
-            let posts = try await fetchDiscoverPosts(near: nil, radius: 50000) // 50km radius
-            print("🗺️ [preloadDiscoverData] Successfully preloaded \(posts.count) discover posts")
-        } catch {
-            print("⚠️ [preloadDiscoverData] Failed to preload discover posts (non-critical): \(error)")
-            // Don't throw here as this is not critical for app functionality
-        }
-    }
     
     /// Helper function to fetch crates with counts from database
     private func fetchCratesWithCountsFromDB(sonexUserId: String) async throws -> [CrateWithCount] {
@@ -2816,166 +2801,32 @@ extension SonexDBManager {
 
     // MARK: - Discover Posts
     
-    /// Fetches discover posts near a location with tiered restrictions based on user signature status
-    func fetchDiscoverPosts(near location: SonexShared.SonexLocation? = nil, radius: Double = 1000000) async throws -> [DiscoverPost] {
-        print("🗺️ [fetchDiscoverPosts] Fetching discover posts")
-        
-        guard userID != nil else { 
-            print("❌ [fetchDiscoverPosts] Not authenticated - userID is nil")
-            throw SonexDBError.notAuthenticated 
+    /// The nearest active, unexpired posts to `location`, closest first (SNX-66).
+    ///
+    /// Tier limits are applied by the server (`nearby_discover_posts`) from the
+    /// caller's `is_signature`, not by the app: free users get up to 50 posts
+    /// within 10 km; Signature users up to 150 within 50 km, optionally
+    /// filtered by `types` (ignored for free users).
+    func fetchDiscoverPosts(near location: SonexShared.SonexLocation,
+                            types: [DiscoverPostType]? = nil) async throws -> [DiscoverPost] {
+        guard userID != nil else { throw SonexDBError.notAuthenticated }
+        guard isOnline else { return [] }
+
+        nonisolated struct NearbyParams: Encodable, Sendable {
+            let p_latitude: Double
+            let p_longitude: Double
+            let p_types: [String]?
         }
-        
-        // If offline, return empty array (could cache these in the future)
-        guard isOnline else { 
-            print("📱 [fetchDiscoverPosts] Offline - returning empty array")
-            return []
-        }
-        
-        print("🌐 [fetchDiscoverPosts] Online - fetching from database")
-        
-        do {
-            // Get user's signature status to determine filtering
-            let currentUser = try await fetchCurrentUser()
-            let effectiveRadius = currentUser.isSignature ? radius : min(radius, 10000) // 10km max for free users
-            
-            print("👤 [fetchDiscoverPosts] User signature status: \(currentUser.isSignature ? "Premium" : "Free")")
-            print("📏 [fetchDiscoverPosts] Using radius: \(effectiveRadius)m")
-            
-            let posts: [DiscoverPost] = try await supabase
-                .from("discover_posts")
-                .select()
-                .eq("active", value: true)
-                .order("created_at", ascending: false)
-                .limit(currentUser.isSignature ? 200 : 50) // More posts for signature users
-                .execute()
-                .value
-            
-            print("✅ [fetchDiscoverPosts] Successfully fetched \(posts.count) discover posts")
-            
-            // Filter by location if provided (client-side filtering for simplicity)
-            if let location = location {
-                let filteredPosts = posts.filter { post in
-                    // Check if post has latitude and longitude
-                    guard let postLatitude = post.latitude,
-                          let postLongitude = post.longitude else { 
-                        return false 
-                    }
-                    
-                    // Convert to SonexLocation for distance calculation
-                    let postLocation = SonexShared.SonexLocation(
-                        latitude: postLatitude,
-                        longitude: postLongitude
-                    )
-                    
-                    let distance = calculateDistance(
-                        from: location,
-                        to: postLocation
-                    )
-                    return distance <= effectiveRadius
-                }
-                print("🎯 [fetchDiscoverPosts] Filtered to \(filteredPosts.count) posts within \(effectiveRadius)m")
-                return filteredPosts
-            }
-            
-            return posts
-            
-        } catch {
-            print("❌ [fetchDiscoverPosts] Failed to fetch discover posts: \(error)")
-            if let localizedError = error as? LocalizedError {
-                print("❌ [fetchDiscoverPosts] Localized error description: \(localizedError.errorDescription ?? "No description")")
-            }
-            throw error
-        }
+        return try await supabase
+            .rpc("nearby_discover_posts", params: NearbyParams(
+                p_latitude: location.latitude,
+                p_longitude: location.longitude,
+                p_types: types?.map(\.rawValue)))
+            .execute()
+            .value
     }
     
-    /// Fetches discover posts filtered by type (signature users only)
-    func fetchDiscoverPosts(near location: SonexShared.SonexLocation? = nil, radius: Double = 1000000, types: [DiscoverPostType]? = nil) async throws -> [DiscoverPost] {
-        print("🗺️ [fetchDiscoverPosts] Fetching discover posts with type filtering")
-        
-        guard userID != nil else { 
-            print("❌ [fetchDiscoverPosts] Not authenticated - userID is nil")
-            throw SonexDBError.notAuthenticated 
-        }
-        
-        // If offline, return empty array (could cache these in the future)
-        guard isOnline else { 
-            print("📱 [fetchDiscoverPosts] Offline - returning empty array")
-            return []
-        }
-        
-        print("🌐 [fetchDiscoverPosts] Online - fetching from database with type filtering")
-        
-        do {
-            // Get user's signature status to determine filtering capabilities
-            let currentUser = try await fetchCurrentUser()
-            
-            // Only signature users can filter by type
-            if !currentUser.isSignature && types != nil {
-                print("⚠️ [fetchDiscoverPosts] Free user attempted type filtering - ignoring filter")
-            }
-            
-            let effectiveRadius = currentUser.isSignature ? radius : min(radius, 10000) // 10km max for free users
-            let shouldFilterByTypes = currentUser.isSignature && types != nil
-            
-            print("👤 [fetchDiscoverPosts] User signature status: \(currentUser.isSignature ? "Premium" : "Free")")
-            print("📏 [fetchDiscoverPosts] Using radius: \(effectiveRadius)m")
-            print("🏷️ [fetchDiscoverPosts] Type filtering enabled: \(shouldFilterByTypes)")
-            
-            var query = supabase
-                .from("discover_posts")
-                .select()
-                .eq("active", value: true)
-            
-            // Add type filtering for signature users
-            if shouldFilterByTypes, let types = types, !types.isEmpty {
-                let typeValues = types.map { $0.rawValue }
-                query = query.in("type", value: typeValues)
-                print("🎯 [fetchDiscoverPosts] Filtering by types: \(typeValues)")
-            }
-            
-            let posts: [DiscoverPost] = try await query
-                .order("created_at", ascending: false)
-                .limit(currentUser.isSignature ? 200 : 50) // More posts for signature users
-                .execute()
-                .value
-            
-            print("✅ [fetchDiscoverPosts] Successfully fetched \(posts.count) discover posts")
-            
-            // Filter by location if provided (client-side filtering for simplicity)
-            if let location = location {
-                let filteredPosts = posts.filter { post in
-                    // Check if post has latitude and longitude
-                    guard let postLatitude = post.latitude,
-                          let postLongitude = post.longitude else { 
-                        return false 
-                    }
-                    
-                    // Convert to SonexLocation for distance calculation
-                    let postLocation = SonexShared.SonexLocation(
-                        latitude: postLatitude,
-                        longitude: postLongitude
-                    )
-                    
-                    let distance = calculateDistance(
-                        from: location,
-                        to: postLocation
-                    )
-                    return distance <= effectiveRadius
-                }
-                print("🎯 [fetchDiscoverPosts] Filtered to \(filteredPosts.count) posts within \(effectiveRadius)m")
-                return filteredPosts
-            }
-            
-            return posts
-            
-        } catch {
-            print("❌ [fetchDiscoverPosts] Failed to fetch discover posts: \(error)")
-            if let localizedError = error as? LocalizedError {
-                print("❌ [fetchDiscoverPosts] Localized error description: \(localizedError.errorDescription ?? "No description")")
-            }
-            throw error
-        }
-    }
+    
     
     /// Creates a new discover post
     func createDiscoverPost(
@@ -3381,12 +3232,6 @@ extension SonexDBManager {
     
     // MARK: - Helper Methods
     
-    /// Calculates the distance between two locations in meters
-    private func calculateDistance(from location1: SonexShared.SonexLocation, to location2: SonexShared.SonexLocation) -> Double {
-        let coordinate1 = CLLocation(latitude: location1.latitude, longitude: location1.longitude)
-        let coordinate2 = CLLocation(latitude: location2.latitude, longitude: location2.longitude)
-        return coordinate1.distance(from: coordinate2)
-    }
     
     // MARK: - Vinyl Entries
     

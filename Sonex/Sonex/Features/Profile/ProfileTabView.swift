@@ -2177,7 +2177,7 @@ struct DiscoverPostPreviewCard: View {
             // Header with type and menu
             HStack {
                 HStack(spacing: 4) {
-                    Image(systemName: post.type.iconName)
+                    Image(systemName: post.type.icon)
                         .font(.caption)
                         .foregroundStyle(post.type.color)
                     
@@ -2302,7 +2302,7 @@ struct DiscoverPostRSVPCard: View {
             // Header with type and RSVP status
             HStack {
                 HStack(spacing: 4) {
-                    Image(systemName: postWithRSVP.post.type.iconName)
+                    Image(systemName: postWithRSVP.post.type.icon)
                         .font(.caption)
                         .foregroundStyle(postWithRSVP.post.type.color)
                     
@@ -2420,7 +2420,7 @@ struct EditDiscoverPostView: View {
                     // Header
                     VStack(spacing: 12) {
                         HStack(spacing: 8) {
-                            Image(systemName: post.type.iconName)
+                            Image(systemName: post.type.icon)
                                 .font(.system(size: 24))
                                 .foregroundStyle(post.type.color)
                             
@@ -2532,79 +2532,6 @@ struct EditDiscoverPostView: View {
         }
         
         isLoading = false
-    }
-}
-
-// MARK: - DiscoverPostType Extension for UI
-
-extension DiscoverPostType {
-    var iconName: String {
-        switch self {
-        case .crateDrop:
-            return "archivebox"
-        case .recordSwap:
-            return "arrow.left.arrow.right"
-        case .collectionSale:
-            return "bag"
-        case .scouting:
-            return "magnifyingglass"
-        case .djSet:
-            return "music.note"
-        case .recordStore:
-            return "building.2"
-        case .listeningBar:
-            return "hifispeaker.2"
-        case .dancingBar:
-            return "figure.socialdance"
-        case .event:
-            return "calendar"
-        }
-    }
-    
-    var color: Color {
-        switch self {
-        case .crateDrop:
-            return Color.sonexAmber
-        case .recordSwap:
-            return Color.orange
-        case .collectionSale:
-            return Color.green
-        case .scouting:
-            return Color.blue
-        case .djSet:
-            return Color.purple
-        case .recordStore:
-            return Color.cyan
-        case .listeningBar:
-            return Color.indigo
-        case .dancingBar:
-            return Color.teal
-        case .event:
-            return Color.red
-        }
-    }
-    
-    var displayName: String {
-        switch self {
-        case .crateDrop:
-            return "Crate Drop"
-        case .recordSwap:
-            return "Record Swap"
-        case .collectionSale:
-            return "Collection Sale"
-        case .scouting:
-            return "Scouting"
-        case .djSet:
-            return "DJ Set"
-        case .recordStore:
-            return "Record Store"
-        case .dancingBar:
-            return "Dancing Bar"
-        case .listeningBar:
-            return "Listening Bar"
-        case .event:
-            return "Event"
-        }
     }
 }
 

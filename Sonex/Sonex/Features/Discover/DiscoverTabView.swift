@@ -33,35 +33,6 @@ typealias SonexLocation = SonexShared.SonexLocation
 // MARK: - Discover Post Type Extensions
 extension DiscoverPostType {
     
-    var icon: String {
-        switch self {
-        case .crateDrop: return "archivebox.fill"
-        case .recordSwap: return "arrow.triangle.swap"
-        case .collectionSale: return "tag.fill"
-        case .scouting: return "magnifyingglass"
-        case .djSet: return "music.mic"
-        case .recordStore: return "storefront"
-        case .dancingBar: return "figure.socialdance"
-        case .listeningBar: return "hifispeaker.2"
-        case .event: return "calendar"
-        }
-    }
-    
-    
-    var description: String {
-        switch self {
-        case .crateDrop: return "Records dropped at a location for discovery"
-        case .recordSwap: return "Bring some, swap some - meetup focused event"
-        case .collectionSale: return "User downsizing their collection with Spin Tags"
-        case .scouting: return "Searching for specific albums from wishlist"
-        case .djSet: return "DJ performance or set"
-        case .recordStore: return "Record store location"
-        case .dancingBar: return "Venue for live music performances"
-        case .listeningBar: return "Venue for listening to vinyl records"
-        case .event: return "General event or meetup"
-        }
-    }
-    
     /// Returns the types available for user creation
     static var userCreatableTypes: [DiscoverPostType] {
         return [.crateDrop, .recordSwap, .collectionSale, .scouting, .djSet]
@@ -82,7 +53,7 @@ extension DiscoverPostType {
         switch self {
         case .recordSwap, .collectionSale, .djSet, .event:
             return true
-        case .crateDrop, .scouting, .recordStore, .listeningBar, .dancingBar:
+        case .crateDrop, .scouting, .recordStore, .listeningSpace, .dancingBar:
             return false
         }
     }
@@ -92,7 +63,7 @@ extension DiscoverPostType {
         switch self {
         case .recordSwap, .djSet, .event:
             return true
-        case .crateDrop, .collectionSale, .scouting, .recordStore, .listeningBar, .dancingBar:
+        case .crateDrop, .collectionSale, .scouting, .recordStore, .listeningSpace, .dancingBar:
             return false
         }
     }
@@ -102,7 +73,7 @@ extension DiscoverPostType {
         switch self {
         case .crateDrop, .recordSwap, .scouting:
             return true
-        case .collectionSale, .djSet, .recordStore, .listeningBar, .dancingBar, .event:
+        case .collectionSale, .djSet, .recordStore, .listeningSpace, .dancingBar, .event:
             return false
         }
     }
@@ -112,7 +83,7 @@ extension DiscoverPostType {
         switch self {
         case .scouting:
             return true
-        case .crateDrop, .recordSwap, .collectionSale, .djSet, .recordStore, .listeningBar, .dancingBar, .event:
+        case .crateDrop, .recordSwap, .collectionSale, .djSet, .recordStore, .listeningSpace, .dancingBar, .event:
             return false
         }
     }
@@ -122,27 +93,20 @@ extension DiscoverPostType {
         switch self {
         case .crateDrop, .collectionSale, .scouting:
             return true
-        case .recordSwap, .djSet, .recordStore, .listeningBar, .dancingBar, .event:
+        case .recordSwap, .djSet, .recordStore, .listeningSpace, .dancingBar, .event:
             return false
         }
     }
     
     /// Returns whether this post type should show author information
-    var showsAuthor: Bool {
-        switch self {
-        case .recordStore, .dancingBar, .listeningBar:
-            return false
-        case .crateDrop, .recordSwap, .collectionSale, .scouting, .djSet, .event:
-            return true
-        }
-    }
+    var showsAuthor: Bool { !isPermanentVenue }
     
     /// Returns whether RSVPs need approval for this type
     var requiresRSVPApproval: Bool {
         switch self {
         case .crateDrop, .collectionSale, .scouting:
             return true
-        case .recordSwap, .djSet, .recordStore, .listeningBar, .dancingBar, .event:
+        case .recordSwap, .djSet, .recordStore, .listeningSpace, .dancingBar, .event:
             return false
         }
     }
@@ -157,29 +121,36 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
     
     var userLocation: SonexLocation?
     var currentUser: SonexUser?
-    var discoverPosts: [DiscoverPost] = [] {
-        didSet {
-            print("🔄 [DiscoverViewModel] discoverPosts updated: \(discoverPosts.count) posts")
-            for (index, post) in discoverPosts.enumerated() {
-                let hasCoordinates = post.latitude != nil && post.longitude != nil
-                print("📋 [DiscoverViewModel] Post \(index + 1): \(post.title ?? post.type.displayName) - Has coordinates: \(hasCoordinates)")
-                if let lat = post.latitude, let lng = post.longitude {
-                    print("  📍 Coordinates: \(lat), \(lng)")
-                }
-            }
-        }
-    }
+    var discoverPosts: [DiscoverPost] = []
     var showingLocationAlert = false
     var isLoadingPosts = false
     
     // Filter options for signature users
     var selectedPostTypes: Set<DiscoverPostType> = Set(DiscoverPostType.allCases)
     var showingTypeFilter = false
+    /// Radius drawn on the map for free users. The server enforces the real
+    /// limits (`nearby_discover_posts`: 10 km / 50 posts free, 50 km / 150 Signature).
     var maxSearchRadius: Double {
-        // Free users limited to 10km, signature users unlimited within reason
-        currentUser?.isSignature == true ? 50000 : 10000 // 50km vs 10km
+        currentUser?.isSignature == true ? 50000 : 10000
     }
-    var effectiveSearchRadius: Double = 10000 // Default to 10km
+
+    // MARK: Map area (SNX-66)
+    /// Where the current posts were loaded around.
+    private(set) var loadedCenter: SonexLocation?
+    /// Center of the visible map, updated when the user stops moving it.
+    var mapCenter: CLLocationCoordinate2D?
+    /// Once the user pans or zooms, location updates stop re-centering the map.
+    var userHasMovedMap = false
+
+    /// Signature users can reload posts for wherever the map now is, once it's
+    /// moved meaningfully (≥ 1.5 km) from the area already loaded.
+    var canReloadAtMapCenter: Bool {
+        guard currentUser?.isSignature == true, !isLoadingPosts,
+              let mapCenter, let loadedCenter else { return false }
+        let moved = CLLocation(latitude: mapCenter.latitude, longitude: mapCenter.longitude)
+            .distance(from: CLLocation(latitude: loadedCenter.latitude, longitude: loadedCenter.longitude))
+        return moved >= 1500
+    }
     
     // UI State
     var showingUpgradePrompt = false
@@ -189,7 +160,6 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
         locationManager.delegate = self
         locationManager.desiredAccuracy = kCLLocationAccuracyBest
         locationManager.distanceFilter = 100 // Update every 100 meters
-        effectiveSearchRadius = maxSearchRadius
     }
     
     func requestLocationPermission() {
@@ -209,54 +179,39 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
         do {
             currentUser = try await dbManager.fetchCurrentUser()
             print("👤 [DiscoverViewModel] Loaded current user - Signature: \(currentUser?.isSignature ?? false)")
-            
-            // Update search radius based on user tier
-            effectiveSearchRadius = maxSearchRadius
         } catch {
             print("❌ [DiscoverViewModel] Failed to load current user: \(error)")
         }
     }
     
+    /// Loads the posts nearest `location` (default: the area already loaded, or
+    /// the user's location). Nothing loads until a location is known.
     func loadDiscoverPosts(near location: SonexLocation? = nil) async {
+        guard let center = location ?? loadedCenter ?? userLocation else { return }
         isLoadingPosts = true
         defer { isLoadingPosts = false }
-        
+
+        // Type filter only when narrowed (the server ignores it for free users).
+        let narrowed = selectedPostTypes.count < DiscoverPostType.allCases.count
         do {
-            print("🔄 [DiscoverViewModel] Loading discover posts...")
-            
-            // Use the enhanced method with type filtering for signature users
-            let posts: [DiscoverPost]
-            if currentUser?.isSignature == true && selectedPostTypes.count < DiscoverPostType.allCases.count {
-                posts = try await dbManager.fetchDiscoverPosts(
-                    near: location,
-                    radius: effectiveSearchRadius,
-                    types: Array(selectedPostTypes)
-                )
-            } else {
-                posts = try await dbManager.fetchDiscoverPosts(
-                    near: location,
-                    radius: effectiveSearchRadius
-                )
-            }
-            
-            print("✅ [DiscoverViewModel] Loaded \(posts.count) discover posts")
-            
-            // Debug: Print details about each post
-            for (index, post) in posts.enumerated() {
-                print("📍 [DiscoverViewModel] Post \(index + 1): \(post.title ?? "No title") - Location: \(post.latitude ?? 0), \(post.longitude ?? 0)")
-            }
-            
-            discoverPosts = posts
+            discoverPosts = try await dbManager.fetchDiscoverPosts(
+                near: center,
+                types: narrowed ? Array(selectedPostTypes) : nil)
+            loadedCenter = center
         } catch {
-            print("❌ [DiscoverViewModel] Failed to load discover posts: \(error)")
-            if let localizedError = error as? LocalizedError {
-                print("❌ [DiscoverViewModel] Error description: \(localizedError.errorDescription ?? "Unknown error")")
-            }
+            print("❌ [DiscoverViewModel] Failed to load discover posts: \(error.localizedDescription)")
         }
     }
-    
+
+    /// Signature: load the posts nearest the map's current center.
+    func reloadAtMapCenter() async {
+        guard let mapCenter else { return }
+        await loadDiscoverPosts(near: SonexLocation(latitude: mapCenter.latitude, longitude: mapCenter.longitude))
+    }
+
+    /// Re-fetches the area already loaded (keeps a Signature user's chosen area).
     func refreshDiscoverPosts() async {
-        await loadDiscoverPosts(near: userLocation)
+        await loadDiscoverPosts()
     }
     
     func createDiscoverPost(
@@ -298,16 +253,12 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
     
     func updateTypeFilter(_ types: Set<DiscoverPostType>) {
         selectedPostTypes = types
-        Task {
-            await loadDiscoverPosts(near: userLocation)
-        }
+        Task { await refreshDiscoverPosts() }
     }
     
     func resetTypeFilter() {
         selectedPostTypes = Set(DiscoverPostType.allCases)
-        Task {
-            await loadDiscoverPosts(near: userLocation)
-        }
+        Task { await refreshDiscoverPosts() }
     }
     
     // MARK: - Expiration Filtering
@@ -315,13 +266,8 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
     /// Returns true when a post should be hidden because it has expired.
     /// Permanent post types (record stores, bars, etc.) are never considered expired.
     func isExpired(_ post: DiscoverPost) -> Bool {
-        // These types are permanent fixtures and don't expire.
-        switch post.type {
-        case .recordStore, .dancingBar, .listeningBar:
-            return false
-        default:
-            break
-        }
+        // Permanent venues don't expire.
+        if post.type.isPermanentVenue { return false }
         
         guard let expiresAtString = post.expiresAt,
               let expirationDate = ISO8601DateFormatter().date(from: expiresAtString) else {
@@ -461,6 +407,10 @@ struct DiscoverPostDetailView: View {
     @State private var showingCrateView = false
     @State private var showingRecordView = false
     @State private var showingRSVPSheet = false
+    @State private var hasReportedClosed = false
+    @State private var showingReportClosedConfirm = false
+    @State private var isReportingClosed = false
+    @State private var actionError: String?
     
     var body: some View {
         NavigationStack {
@@ -475,8 +425,13 @@ struct DiscoverPostDetailView: View {
                     }
                     
                     // Location info
-                    if let address = post.address {
-                        locationSection(address)
+                    if post.address != nil || post.latitude != nil {
+                        locationSection
+                    }
+
+                    // Website / report closed (permanent venues)
+                    if post.type.isPermanentVenue {
+                        venueSection
                     }
                     
                     // Crate preview (if linked)
@@ -516,6 +471,29 @@ struct DiscoverPostDetailView: View {
         .presentationDragIndicator(.visible)
         .task {
             await loadPostDetails()
+            if post.type.isPermanentVenue {
+                hasReportedClosed = await dbManager.hasReportedVenueClosed(postId: post.id)
+            }
+        }
+        .confirmationDialog(
+            "Report \(post.title ?? "this place") as permanently closed?",
+            isPresented: $showingReportClosedConfirm,
+            titleVisibility: .visible
+        ) {
+            Button("Report Closed", role: .destructive) {
+                Task { await reportClosed() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The Sonex team will check and remove it from the map if it has closed.")
+        }
+        .alert("Something went wrong", isPresented: Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) { actionError = nil }
+        } message: {
+            Text(actionError ?? "")
         }
         .sheet(isPresented: $showingRSVPSheet) {
             RSVPView(
@@ -595,39 +573,116 @@ struct DiscoverPostDetailView: View {
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
     
-    private func locationSection(_ address: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    /// The address the viewer may see, or nil while it's private.
+    /// Crate drops and scouting never reveal it; collection sales do once the
+    /// sale starts. The same rule gates "Open in Maps".
+    private var visibleAddress: String? {
+        guard let address = post.address else { return nil }
+        guard post.type.hasHiddenAddress else { return address }
+        if post.type == .collectionSale,
+           let starts = post.expiresAt.flatMap({ ISO8601DateFormatter().date(from: $0) }),
+           starts <= Date() {
+            return address
+        }
+        return nil
+    }
+
+    private var hiddenAddressNote: String {
+        post.type == .collectionSale
+            ? "Address will be revealed when event starts"
+            : "Address hidden for privacy"
+    }
+
+    /// Location is only openable when it's visible.
+    private var canOpenInMaps: Bool {
+        !post.type.hasHiddenAddress || visibleAddress != nil
+    }
+
+    private var locationSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
             Text("Location")
                 .font(.headline)
-            
-            if post.type.hasHiddenAddress {
-                if post.type == .collectionSale {
-                    // For collection sales, show address after event starts
-                    if let expiresAt = post.expiresAt,
-                       let eventDate = ISO8601DateFormatter().date(from: expiresAt),
-                       eventDate <= Date() {
-                        Label(address, systemImage: "location")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                    } else {
-                        Label("Address will be revealed when event starts", systemImage: "location")
-                            .font(.subheadline)
-                            .foregroundColor(.secondary)
-                    }
-                } else {
-                    // For crate drops and scouting, hide address completely
-                    Label("Address hidden for privacy", systemImage: "location")
-                        .font(.subheadline)
-                        .foregroundColor(.secondary)
-                }
-            } else {
+
+            if let address = visibleAddress {
                 Label(address, systemImage: "location")
                     .font(.subheadline)
                     .foregroundColor(.secondary)
+                    .textSelection(.enabled)
+            } else if post.type.hasHiddenAddress {
+                Label(hiddenAddressNote, systemImage: "location")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+            }
+
+            if canOpenInMaps {
+                Button {
+                    openInMaps()
+                } label: {
+                    Label("Open in Maps", systemImage: "map")
+                        .font(.subheadline.weight(.semibold))
+                }
+                .buttonStyle(.bordered)
             }
         }
         .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    @ViewBuilder
+    private var venueSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            if let website = post.websiteURL {
+                Link(destination: website) {
+                    Label(website.host() ?? website.absoluteString, systemImage: "safari")
+                        .font(.subheadline.weight(.semibold))
+                }
+            }
+
+            if hasReportedClosed {
+                Label("You reported this place as closed. Thanks!", systemImage: "checkmark.circle")
+                    .font(.footnote)
+                    .foregroundColor(.secondary)
+            } else {
+                Button(role: .destructive) {
+                    showingReportClosedConfirm = true
+                } label: {
+                    Label(isReportingClosed ? "Reporting…" : "Report permanently closed",
+                          systemImage: "exclamationmark.bubble")
+                        .font(.footnote)
+                }
+                .disabled(isReportingClosed)
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Opens the post in Apple Maps: at its coordinate when known (most
+    /// accurate), otherwise by searching the address.
+    private func openInMaps() {
+        let name = post.title ?? post.type.displayName
+        if let lat = post.latitude, let lng = post.longitude {
+            let item = MKMapItem(location: CLLocation(latitude: lat, longitude: lng), address: nil)
+            item.name = name
+            item.openInMaps()
+        } else if let address = visibleAddress {
+            var components = URLComponents(string: "https://maps.apple.com/")
+            components?.queryItems = [URLQueryItem(name: "q", value: address)]
+            if let url = components?.url { UIApplication.shared.open(url) }
+        }
+    }
+
+    private func reportClosed() async {
+        isReportingClosed = true
+        defer { isReportingClosed = false }
+        do {
+            try await dbManager.reportVenueClosed(postId: post.id)
+            hasReportedClosed = true
+        } catch {
+            actionError = error.localizedDescription
+        }
     }
     
     @ViewBuilder
@@ -1365,6 +1420,8 @@ struct PublicCrateView: View {
     @State private var vinylEntries: [VinylEntry] = []
     @State private var isLoading = true
     @State private var currentUserId: String?
+    /// Viewer's wishlist (album match keys), to sticker albums they're looking for.
+    @State private var wishlistKeys: Set<String> = []
     @State private var dbManager = SonexDBManager.shared
     @Environment(\.dismiss) private var dismiss
 
@@ -1409,7 +1466,11 @@ struct PublicCrateView: View {
                         GridItem(.flexible(), spacing: 16)
                     ], spacing: 16) {
                         ForEach(vinylEntries, id: \.id) { vinyl in
-                            PublicVinylCard(vinyl: vinyl, isOwner: isOwner)
+                            PublicVinylCard(
+                                vinyl: vinyl,
+                                isOwner: isOwner,
+                                isOnViewersWishlist: !isOwner && wishlistKeys.contains(vinyl.albumMatchKey)
+                            )
                         }
                     }
                     .padding()
@@ -1434,6 +1495,8 @@ struct PublicCrateView: View {
     private func loadData() async {
         async let entriesTask = dbManager.fetchVinylEntries(inCrate: crate.id)
         async let userIdTask = dbManager.getCurrentSonexUserId()
+        async let wishlistTask = dbManager.wishlistAlbumKeys()
+        wishlistKeys = await wishlistTask
 
         do {
             let (entries, userId) = try await (entriesTask, userIdTask)
@@ -1451,6 +1514,8 @@ struct PublicVinylCard: View {
     let vinyl: VinylEntry
     /// When true the viewer owns the crate, so the offer/message button is hidden.
     var isOwner: Bool = false
+    /// The same album is on the viewer's wishlist (SNX-67).
+    var isOnViewersWishlist: Bool = false
     @State private var showingMakeOffer = false
 
     private var formattedPrice: String? {
@@ -1476,6 +1541,7 @@ struct PublicVinylCard: View {
                                 .padding(6)
                         }
                     }
+                    .coverStickers(CoverStickers(vinyl: vinyl, isWishlisted: isOnViewersWishlist, size: 26), inset: 6)
             }
             .buttonStyle(.plain)
 
@@ -2005,7 +2071,7 @@ struct CreateDiscoverPostView: View {
             return selectedRecord != nil
         case .recordSwap, .collectionSale, .djSet, .event:
             return !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .recordStore, .dancingBar, .listeningBar:
+        case .recordStore, .dancingBar, .listeningSpace:
             return false // These types cannot be created by users
         }
     }
@@ -2074,7 +2140,7 @@ struct CreateDiscoverPostView: View {
                 description = ""
             }
             
-        case .recordStore, .listeningBar, .dancingBar:
+        case .recordStore, .listeningSpace, .dancingBar:
             break
         }
     }
@@ -2313,6 +2379,12 @@ struct DiscoverTabView: View {
     @State private var viewModel = DiscoverViewModel()
     @State private var showingNewPost = false
     @State private var mapCameraPosition = MapCameraPosition.automatic
+    /// True while the map is moving because we re-centred it on the user.
+    @State private var isRecenteringOnUser = false
+
+    /// Default Discover zoom (~2 km across): used on first load and whenever
+    /// the user taps the recenter button.
+    private static let defaultZoom = MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
     
     var body: some View {
         NavigationStack {
@@ -2336,6 +2408,16 @@ struct DiscoverTabView: View {
                     }
                 }
                 
+                // Signature: reload posts for the area now on screen
+                VStack {
+                    if viewModel.canReloadAtMapCenter {
+                        reloadAtMapCenterButton
+                            .padding(.top, 12)
+                    }
+                    Spacer()
+                }
+                .animation(.easeInOut(duration: 0.2), value: viewModel.canReloadAtMapCenter)
+
                 // Floating Add Button
                 floatingAddButton
             }
@@ -2349,25 +2431,16 @@ struct DiscoverTabView: View {
                 }
             }
             .onChange(of: viewModel.userLocation) { _, newLocation in
-                print("📍 [DiscoverTabView] User location changed: \(newLocation?.latitude ?? 0), \(newLocation?.longitude ?? 0)")
-                if let location = newLocation {
-                    mapCameraPosition = .region(MKCoordinateRegion(
-                        center: CLLocationCoordinate2D(
-                            latitude: location.latitude,
-                            longitude: location.longitude
-                        ),
-                        span: MKCoordinateSpan(latitudeDelta: 0.01, longitudeDelta: 0.01)
-                    ))
-                    
-                    // Load posts near user location
-                    Task {
-                        print("🔄 [DiscoverTabView] Loading posts near user location...")
-                        await viewModel.loadDiscoverPosts(near: location)
-                    }
+                guard let location = newLocation else { return }
+                // Follow the user until they move the map themselves; after that,
+                // location updates don't re-centre it or reload posts — they can
+                // use "Reload posts here" (Signature) or the location button.
+                if !viewModel.userHasMovedMap {
+                    recenterOnUser()
+                } else if viewModel.loadedCenter == nil {
+                    // First fix: always load something.
+                    Task { await viewModel.loadDiscoverPosts(near: location) }
                 }
-            }
-            .onChange(of: viewModel.discoverPosts) { _, newPosts in
-                print("🗺️ [DiscoverTabView] Discover posts changed in view: \(newPosts.count) total, \(viewModel.filteredDiscoverPosts.count) after filtering")
             }
             // Re-evaluate expired pins every 60 seconds while the view is on screen.
             .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
@@ -2499,41 +2572,87 @@ struct DiscoverTabView: View {
             }
         }
         .mapControls {
-            MapUserLocationButton()
-                .mapControlVisibility(viewModel.currentUser?.isSignature == true ? .visible : .hidden)
             MapCompass()
             MapScaleView()
         }
-        .onTapGesture { location in
-            // Signature users can relocate on the map
-            if viewModel.currentUser?.isSignature == true {
-                handleMapTap(at: location)
+        // Track where the map is once the user stops moving it (SNX-66).
+        .onMapCameraChange(frequency: .onEnd) { context in
+            viewModel.mapCenter = context.region.center
+            if isRecenteringOnUser {
+                isRecenteringOnUser = false   // our own move, not the user's
+            } else if viewModel.loadedCenter != nil {
+                // Ignore the map's initial settle before anything has loaded.
+                viewModel.userHasMovedMap = true
             }
         }
     }
-    
-    private func handleMapTap(at screenLocation: CGPoint) {
-        // For signature users, allow map relocation
-        // This would require converting screen coordinates to map coordinates
-        // For now, we'll just show that it's a signature feature
-        print("🎯 [DiscoverTabView] Signature user tapped map for relocation")
+
+    /// Signature: shown once the map has moved away from the loaded area.
+    private var reloadAtMapCenterButton: some View {
+        Button {
+            Task { await viewModel.reloadAtMapCenter() }
+        } label: {
+            Label("Reload posts here", systemImage: "arrow.clockwise")
+                .font(.subheadline.weight(.semibold))
+                .padding(.horizontal, 16)
+                .padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .shadow(color: .black.opacity(0.2), radius: 6, y: 2)
+        }
+        .buttonStyle(.plain)
+        .transition(.move(edge: .top).combined(with: .opacity))
+        .accessibilityHint("Loads the posts nearest the area shown on the map")
     }
     
+    /// Moves the map back to the user at the default zoom, resumes following
+    /// their location, and loads the posts around them.
+    private func recenterOnUser() {
+        guard let location = viewModel.userLocation else {
+            viewModel.requestLocationPermission()
+            return
+        }
+        isRecenteringOnUser = true
+        viewModel.userHasMovedMap = false
+        withAnimation(.easeInOut(duration: 0.35)) {
+            mapCameraPosition = .region(MKCoordinateRegion(
+                center: CLLocationCoordinate2D(latitude: location.latitude, longitude: location.longitude),
+                span: Self.defaultZoom
+            ))
+        }
+        Task { await viewModel.loadDiscoverPosts(near: location) }
+    }
+
+    /// Replaces MapUserLocationButton, which keeps the current zoom.
+    private var recenterButton: some View {
+        Button(action: recenterOnUser) {
+            Image(systemName: "location.fill")
+                .font(.title3)
+                .foregroundStyle(Color.sonexAmber)
+                .frame(width: 44, height: 44)
+                .background(.regularMaterial, in: Circle())
+                .shadow(color: .black.opacity(0.25), radius: 6, x: 0, y: 3)
+        }
+        .accessibilityLabel("Recenter on my location")
+    }
+
     private var floatingAddButton: some View {
         VStack {
             Spacer()
             HStack {
                 Spacer()
-                Button(action: {
-                    showingNewPost = true
-                }) {
-                    Image(systemName: "plus")
-                        .font(.title2)
-                        .fontWeight(.semibold)
-                        .foregroundColor(.white)
-                        .frame(width: 56, height: 56)
-                        .background(.blue.gradient, in: Circle())
-                        .shadow(color: .black.opacity(0.3), radius: 8, x: 0, y: 4)
+                VStack(spacing: 12) {
+                    recenterButton
+                    Button(action: {
+                        showingNewPost = true
+                    }) {
+                        Image(systemName: "plus")
+                            .font(.title2)
+                            .fontWeight(.semibold)
+                            .foregroundColor(.white)
+                            .frame(width: 56, height: 56)
+                            .background(.blue.gradient, in: Circle())
+                            .shadow(color: .black.opacity(0.3), radius: 8, x: 0, y: 4)
+                    }
                 }
                 .padding(.trailing, 20)
                 .padding(.bottom, 100) // Account for tab bar

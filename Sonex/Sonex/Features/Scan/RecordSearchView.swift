@@ -3,7 +3,8 @@
 //  Sonex
 //
 //  Step 1 of the registration flow.
-//  User types an artist name or album title; results come from MusicBrainz.
+//  One search bar (SNX-19): the user types an album, an artist, or both.
+//  Results come from Apple Music (MusicKit) and MusicBrainz, ranked by match.
 //  Selecting a result stores the basic metadata and advances to CoverSelectionView.
 //
 
@@ -14,26 +15,6 @@ import MusicKit
 struct RecordSearchView: View {
     @Bindable var registrationData: VinylRegistrationData
 
-    enum SearchMode: String, CaseIterable {
-        case artist = "Artist"
-        case title  = "Album Title"
-
-        var placeholder: String {
-            switch self {
-            case .artist: return "e.g. Olivia Rodrigo"
-            case .title:  return "e.g. GUTS"
-            }
-        }
-
-        var systemImage: String {
-            switch self {
-            case .artist: return "person.fill"
-            case .title:  return "music.note.list"
-            }
-        }
-    }
-
-    @State private var searchMode: SearchMode = .artist
     @State private var query: String = ""
     @State private var results: [UnifiedSearchResult] = []
     @State private var isSearching = false
@@ -46,7 +27,6 @@ struct RecordSearchView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            searchModeToggle
             searchBarSection
             Divider().background(Color.white.opacity(0.15))
             resultsSection
@@ -59,41 +39,6 @@ struct RecordSearchView: View {
         }
     }
 
-    // MARK: - Search Mode Toggle
-
-    private var searchModeToggle: some View {
-        HStack(spacing: 0) {
-            ForEach(SearchMode.allCases, id: \.self) { mode in
-                Button {
-                    guard mode != searchMode else { return }
-                    searchMode = mode
-                    // Re-run the current query under the new mode
-                    if !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        scheduleSearch(for: query)
-                    }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: mode.systemImage)
-                            .font(.caption)
-                        Text(mode.rawValue)
-                            .font(.subheadline)
-                            .fontWeight(.medium)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-                    .foregroundStyle(searchMode == mode ? Color.sonexCharcoal : .white.opacity(0.55))
-                    .background(searchMode == mode ? Color.sonexAmber : Color.clear)
-                }
-            }
-        }
-        .background(Color.sonexSurface)
-        .clipShape(RoundedRectangle(cornerRadius: 10))
-        .padding(.horizontal, 20)
-        .padding(.vertical, 12)
-        .background(Color.sonexCharcoal)
-        .animation(.easeInOut(duration: 0.2), value: searchMode)
-    }
-
     // MARK: - Search Bar
 
     private var searchBarSection: some View {
@@ -101,7 +46,7 @@ struct RecordSearchView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(.white.opacity(0.5))
 
-            TextField(searchMode.placeholder, text: $query)
+            TextField("Album, artist, or both", text: $query)
                 .focused($isQueryFocused)
                 .foregroundStyle(.white)
                 .autocorrectionDisabled()
@@ -159,7 +104,7 @@ struct RecordSearchView: View {
                 .font(.title3)
                 .fontWeight(.semibold)
                 .foregroundStyle(.white)
-            Text("Type an artist name or album title to find your record in the MusicBrainz database.")
+            Text("Type an album, an artist, or both — like \u{201C}Olivia Rodrigo GUTS\u{201D}. Add \u{201C} - \u{201D} between them to be exact: \u{201C}Olivia Rodrigo - GUTS\u{201D}.")
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.5))
                 .multilineTextAlignment(.center)
@@ -190,7 +135,7 @@ struct RecordSearchView: View {
             Text("No results found")
                 .font(.headline)
                 .foregroundStyle(.white.opacity(0.8))
-            Text("Try a different spelling or search by artist name alone.")
+            Text("Try a different spelling, fewer words, or \u{201C}Artist - Album\u{201D}.")
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.5))
                 .multilineTextAlignment(.center)
@@ -318,7 +263,7 @@ struct RecordSearchView: View {
 
     private func scheduleSearch(for newQuery: String) {
         searchTask?.cancel()
-        guard newQuery.trimmingCharacters(in: .whitespacesAndNewlines).count >= 2 else {
+        guard RecordSearchQuery(newQuery).isSearchable else {
             if newQuery.isEmpty {
                 results = []
                 hasSearched = false
@@ -326,56 +271,39 @@ struct RecordSearchView: View {
             return
         }
         searchTask = Task {
-            try? await Task.sleep(for: .milliseconds(350))
+            // MusicBrainz allows ~1 request/second; don't fire on every keystroke.
+            try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled else { return }
             performSearch(for: newQuery)
         }
     }
 
     private func performSearch(for searchQuery: String) {
-        let trimmed = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
+        let parsed = RecordSearchQuery(searchQuery)
+        guard parsed.isSearchable else { return }
 
         searchTask?.cancel()
         isSearching = true
         hasSearched = false
 
         searchTask = Task {
-            do {
-                // Run MusicKit and MusicBrainz searches concurrently
-                async let mkResults: [UnifiedSearchResult] = {
-                    switch searchMode {
-                    case .artist: return await musicKitManager.searchByArtist(trimmed)
-                    case .title:  return await musicKitManager.searchByTitle(trimmed)
-                    }
-                }()
+            // Both sources take the same parsed query and run concurrently.
+            // A MusicBrainz failure (e.g. rate limit) still shows Apple Music hits.
+            async let mkResults = musicKitManager.searchAlbums(matching: parsed)
+            async let mbReleases = (try? musicBrainzManager.searchReleases(matching: parsed)) ?? []
 
-                async let mbReleases: [MusicBrainzRelease] = {
-                    switch searchMode {
-                    case .artist: return try await musicBrainzManager.searchReleasesByArtist(trimmed)
-                    case .title:  return try await musicBrainzManager.searchReleasesByTitle(trimmed)
-                    }
-                }()
+            let (mk, mb) = await (mkResults, mbReleases)
+            let ranked = [UnifiedSearchResult].ranked(
+                for: parsed,
+                musicKit: mk,
+                musicBrainz: mb.map(UnifiedSearchResult.init(from:))
+            )
 
-                let (mk, mb) = try await (mkResults, mbReleases)
-                let mbUnified = mb.map { UnifiedSearchResult(from: $0) }
-
-                // Merge: MusicKit first (has artwork), then MusicBrainz; de-duplicate by title+artist
-                let merged = [UnifiedSearchResult].merged(musicKit: mk, musicBrainz: mbUnified)
-                    .sorted { ($0.year ?? .min) > ($1.year ?? .min) }
-
-                await MainActor.run {
-                    guard !Task.isCancelled else { return }
-                    results = merged
-                    hasSearched = true
-                    isSearching = false
-                }
-            } catch {
-                await MainActor.run {
-                    results = []
-                    hasSearched = true
-                    isSearching = false
-                }
+            await MainActor.run {
+                guard !Task.isCancelled else { return }
+                results = ranked
+                hasSearched = true
+                isSearching = false
             }
         }
     }
@@ -410,19 +338,16 @@ struct RecordSearchView: View {
         registrationData.nextStep() // → coverSelect
     }
 
-    /// Lets the user proceed when no Musicbrainz result was found,
-    /// splitting "Artist - Title" style queries automatically.
+    /// Lets the user proceed when nothing was found, using the same
+    /// "Artist - Album" / "Album by Artist" split as the search itself.
     private func commitManualEntry() {
         isQueryFocused = false
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Try splitting on " - " to extract artist vs title
-        let parts = trimmed.components(separatedBy: " - ")
-        if parts.count >= 2 {
-            registrationData.artist = parts[0].trimmingCharacters(in: .whitespaces)
-            registrationData.title = parts.dropFirst().joined(separator: " - ").trimmingCharacters(in: .whitespaces)
+        let parsed = RecordSearchQuery(query)
+        if let artist = parsed.explicitArtist, let title = parsed.explicitTitle {
+            registrationData.artist = artist
+            registrationData.title = title
         } else {
-            registrationData.title = trimmed
+            registrationData.title = parsed.text
         }
         registrationData.format = "Vinyl"
         registrationData.nextStep()

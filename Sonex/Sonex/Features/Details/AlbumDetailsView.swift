@@ -58,6 +58,14 @@ struct AlbumDetailsView: View {
     private var isInWishlistCrate: Bool {
         vinylCrates.contains { $0.name == "Wishlist" }
     }
+
+    /// Viewer's wishlist, used to mark someone else's copy of an album the
+    /// viewer is looking for (SNX-67). Loaded only for records the viewer doesn't own.
+    @State private var viewerWishlistKeys: Set<String> = []
+
+    private var showsWishlistSticker: Bool {
+        isInWishlistCrate || (!isCurrentUserOwner && viewerWishlistKeys.contains(vinyl.albumMatchKey))
+    }
     
     var body: some View {
         NavigationStack {
@@ -139,6 +147,9 @@ struct AlbumDetailsView: View {
         }
         .task {
             await loadInitialData()
+            if !isCurrentUserOwner {
+                viewerWishlistKeys = await dbManager.wishlistAlbumKeys()
+            }
         }
     }
     
@@ -168,6 +179,7 @@ struct AlbumDetailsView: View {
                 .frame(width: 350, height: 350)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
                 .id(imageRefreshId) // Force refresh when ID changes
+                .coverStickers(CoverStickers(vinyl: vinyl, isWishlisted: showsWishlistSticker, size: 48), inset: 12)
                 .overlay {
                     // Loading overlay for upload
                     if isUploadingImage {
@@ -282,7 +294,7 @@ struct AlbumDetailsView: View {
                 }
                 
                 // NFC Tag status
-                let isTagged = vinyl.nfcTagHash != nil && !(vinyl.nfcTagHash?.isEmpty ?? true)
+                let isTagged = vinyl.isTagged
                 detailRow(title: "NFC TAG", value: isTagged ? "Tagged" : "Not Tagged")
                 
                 detailRow(title: "PRESSING", value: vinyl.releaseEdition.rawValue.capitalized)
@@ -514,7 +526,7 @@ struct AlbumDetailsView: View {
                     }
                     
                     // NFC Tag Management - Only for owners
-                    let isTagged = vinyl.nfcTagHash != nil && !(vinyl.nfcTagHash?.isEmpty ?? true)
+                    let isTagged = vinyl.isTagged
                     
                     if isInWishlistCrate {
                         // Special call to action for wishlist items
