@@ -41,7 +41,7 @@ extension DiscoverPostType {
     
     /// Returns the types available for free users
     static var freeUserCreatableTypes: [DiscoverPostType] {
-        return [.crateDrop]
+        return [.crateDrop, .djSet] // DJ Sets are free (owner, Nov 20, BUG-36)
     }
     
     /// Returns the types available for signature users only
