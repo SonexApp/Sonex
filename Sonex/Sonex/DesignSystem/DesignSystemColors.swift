@@ -141,7 +141,7 @@ extension LinearGradient {
 
     /// Background gradient for overlays: Espresso fading into a Wine glow.
     static let sonexBackgroundGradient = LinearGradient(
-        colors: [.sonexBackground, .sonexSurface, Color.sonexWine.opacity(0.55)],
+        colors: [Color.sonexWine.opacity(0.15), .sonexBackground],
         startPoint: .top,
         endPoint: .bottom
     )
@@ -219,18 +219,17 @@ enum SonexTheme {
 
 // MARK: - Backdrop
 
-/// The screen background: Espresso with a faint Wine glow at the top and an
-/// Olive haze at the bottom, for the retro feel without lifting contrast.
+/// The screen background: simple, dark Espresso with a slight Wine accent (owner, Nov 20).
 struct SonexBackdrop: View {
     var body: some View {
-        ZStack {
-            Color.sonexBackground
-            RadialGradient(colors: [Color.sonexWine.opacity(0.55), .clear],
-                           center: .topTrailing, startRadius: 0, endRadius: 520)
-            RadialGradient(colors: [Color.sonexOlive.opacity(0.28), .clear],
-                           center: .bottomLeading, startRadius: 0, endRadius: 460)
-        }
-        .ignoresSafeArea()
-        .allowsHitTesting(false)
+        // Mostly flat Espresso; Wine only as a faint tint toward the bottom.
+        LinearGradient(stops: [
+            .init(color: .sonexEspresso, location: 0),
+            .init(color: .sonexEspresso, location: 0.55),
+            .init(color: Color.sonexWine.opacity(0.35), location: 1)
+        ], startPoint: .top, endPoint: .bottom)
+            .background(Color.sonexEspresso)
+            .ignoresSafeArea()
+            .allowsHitTesting(false)
     }
 }
