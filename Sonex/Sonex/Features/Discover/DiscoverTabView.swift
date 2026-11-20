@@ -2560,6 +2560,7 @@ struct CrateSelectionSheet: View {
 struct DiscoverTabView: View {
     @State private var viewModel = DiscoverViewModel()
     @State private var showingNewPost = false
+    @State private var showingPostList = false
     @State private var mapCameraPosition = MapCameraPosition.automatic
     /// True while the map is moving because we re-centred it on the user.
     @State private var isRecenteringOnUser = false
@@ -2636,6 +2637,9 @@ struct DiscoverTabView: View {
             }
             .sheet(isPresented: $showingNewPost) {
                 CreateDiscoverPostView(viewModel: viewModel)
+            }
+            .sheet(isPresented: $showingPostList) {
+                DiscoverPostListView(viewModel: viewModel)
             }
             .sheet(isPresented: $viewModel.showingTypeFilter) {
                 PostTypeFilterSheet(
@@ -2809,6 +2813,19 @@ struct DiscoverTabView: View {
         Task { await viewModel.loadDiscoverPosts(near: location) }
     }
 
+    /// Opens the Nearby Posts list (owner, Nov 20).
+    private var postListButton: some View {
+        Button { showingPostList = true } label: {
+            Image(systemName: "list.bullet")
+                .font(.title3.weight(.semibold))
+                .foregroundStyle(Color.sonexAmber)
+                .frame(width: 44, height: 44)
+                .background(.regularMaterial, in: Circle())
+                .shadow(color: .black.opacity(0.25), radius: 6, x: 0, y: 3)
+        }
+        .accessibilityLabel("Show nearby posts as a list")
+    }
+
     /// Replaces MapUserLocationButton, which keeps the current zoom.
     private var recenterButton: some View {
         Button(action: recenterOnUser) {
@@ -2828,6 +2845,7 @@ struct DiscoverTabView: View {
             HStack {
                 Spacer()
                 VStack(spacing: 12) {
+                    postListButton
                     recenterButton
                     Button(action: {
                         showingNewPost = true

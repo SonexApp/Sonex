@@ -30,7 +30,12 @@ extension DiscoverPost {
     /// SF Symbol for `timingLabel`.
     var timingIcon: String { startDate != nil ? "calendar" : "clock" }
 
+    /// "Today at 8:00 PM", "Tomorrow at 2:00 PM", or "Sat, Nov 22 at 8:00 PM".
     static func eventDate(_ date: Date) -> String {
-        date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
+        let cal = Calendar.current
+        let time = date.formatted(date: .omitted, time: .shortened)
+        if cal.isDateInToday(date) { return "Today at \(time)" }
+        if cal.isDateInTomorrow(date) { return "Tomorrow at \(time)" }
+        return date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
     }
 }
