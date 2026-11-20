@@ -57,17 +57,17 @@ struct CollectionListView: View {
     
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             
             VStack(spacing: 0) {
                 if !SonexDBManager.shared.isOnline {
                     // REQ-17: the collection and covers work offline; other tabs need a connection.
                     Label("Offline — showing your saved collection", systemImage: "wifi.slash")
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.8))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 6)
-                        .background(Color.white.opacity(0.08))
+                        .background(Color.sonexMilk.opacity(0.08))
                         .accessibilityAddTraits(.isStaticText)
                 }
 
@@ -77,14 +77,14 @@ struct CollectionListView: View {
                         StatView(
                             label: "RECORDS",
                             value: "\(totalRecords)",
-                            color: .white
+                            color: Color.sonexMilk
                         )
                         
                         
                         StatView(
                             label: "CRATES",
                             value: "\(crates.count)",
-                            color: .white
+                            color: Color.sonexMilk
                         )
                         
                         Spacer()
@@ -95,11 +95,11 @@ struct CollectionListView: View {
                     // Search bar
                     HStack {
                         Image(systemName: "magnifyingglass")
-                            .foregroundColor(.white.opacity(0.6))
+                            .foregroundColor(Color.sonexMilk.opacity(0.6))
                         
                         TextField("Search your collection...", text: $searchText)
                             .sonexFieldStyle()
-                            .foregroundColor(.white)
+                            .foregroundColor(Color.sonexMilk)
                             .onChange(of: searchText) {
                                 performSearchWithDebounce()
                             }
@@ -125,13 +125,13 @@ struct CollectionListView: View {
                         HStack {
                             Text("SEARCH RESULTS")
                                 .font(.caption)
-                                .foregroundColor(.white.opacity(0.6))
+                                .foregroundColor(Color.sonexMilk.opacity(0.6))
                                 .fontWeight(.medium)
                             
                             if isSearching {
                                 ProgressView()
                                     .scaleEffect(0.7)
-                                    .tint(Color.sonexAmber)
+                                    .tint(Color.sonexAccent)
                                     .padding(.leading, 8)
                             }
                             
@@ -145,13 +145,13 @@ struct CollectionListView: View {
                             VStack(spacing: 12) {
                                 Image(systemName: "music.note.list")
                                     .font(.title2)
-                                    .foregroundColor(.white.opacity(0.4))
+                                    .foregroundColor(Color.sonexMilk.opacity(0.4))
                                 Text("No records found")
                                     .font(.headline)
-                                    .foregroundColor(.white.opacity(0.6))
+                                    .foregroundColor(Color.sonexMilk.opacity(0.6))
                                 Text("Try adjusting your search terms")
                                     .font(.caption)
-                                    .foregroundColor(.white.opacity(0.4))
+                                    .foregroundColor(Color.sonexMilk.opacity(0.4))
                             }
                             .frame(maxHeight: .infinity)
                             .padding()
@@ -172,7 +172,7 @@ struct CollectionListView: View {
                     HStack {
                         Text("CRATES")
                             .font(.caption)
-                            .foregroundColor(.white.opacity(0.6))
+                            .foregroundColor(Color.sonexMilk.opacity(0.6))
                             .fontWeight(.medium)
                     }
                     .padding(.horizontal, 24)
@@ -182,7 +182,7 @@ struct CollectionListView: View {
                     if isLoading {
                         Spacer()
                         ProgressView()
-                            .tint(Color.sonexAmber)
+                            .tint(Color.sonexAccent)
                         Spacer()
                     } else {
                         ScrollView {
@@ -212,9 +212,10 @@ struct CollectionListView: View {
                         Image(systemName: "plus")
                             .font(.title2)
                             .fontWeight(.medium)
-                            .foregroundColor(.white)
+                            .foregroundColor(Color.sonexMilk)
                             .frame(width: 56, height: 56)
-                            .background(Color.sonexAmber)
+                            // Same Spicy + button as Discover (retro theme).
+                            .background(LinearGradient.sonexSecondaryGradient)
                             .clipShape(Circle())
                             .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
                     }
@@ -411,7 +412,7 @@ struct SearchResultRowView: View {
                     .frame(width: 50, height: 50)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
+                            .strokeBorder(Color.sonexMilk.opacity(0.1), lineWidth: 0.5)
                     )
                     .overlay {
                         if let coverArtUrl = result.vinyl.coverArtUrl, !coverArtUrl.isEmpty {
@@ -419,14 +420,14 @@ struct SearchResultRowView: View {
                             CachedAsyncImageView(url: coverArtUrl) {
                                 Image(systemName: "music.note")
                                     .font(.title3)
-                                    .foregroundColor(.white.opacity(0.4))
+                                    .foregroundColor(Color.sonexMilk.opacity(0.4))
                             }
                             .aspectRatio(contentMode: .fill)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         } else {
                             Image(systemName: "music.note")
                                 .font(.title3)
-                                .foregroundColor(.white.opacity(0.4))
+                                .foregroundColor(Color.sonexMilk.opacity(0.4))
                         }
                     }
                 
@@ -434,27 +435,27 @@ struct SearchResultRowView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(result.vinyl.title)
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(Color.sonexMilk)
                         .lineLimit(1)
                     
                     Text(result.vinyl.artist)
                         .font(.subheadline)
-                        .foregroundColor(Color.sonexAmber)
+                        .foregroundColor(Color.sonexAccent)
                         .lineLimit(1)
                     
                     HStack(spacing: 4) {
                         Text("in \(result.crateName)")
                             .font(.caption)
-                            .foregroundColor(.white.opacity(0.6))
+                            .foregroundColor(Color.sonexMilk.opacity(0.6))
                         
                         if let year = result.vinyl.year {
                             Text("•")
                                 .font(.caption)
-                                .foregroundColor(.white.opacity(0.4))
+                                .foregroundColor(Color.sonexMilk.opacity(0.4))
                             
                             Text(String(year))
                                 .font(.caption)
-                                .foregroundColor(.white.opacity(0.6))
+                                .foregroundColor(Color.sonexMilk.opacity(0.6))
                         }
                     }
                 }
@@ -464,7 +465,7 @@ struct SearchResultRowView: View {
                 // Navigation arrow
                 Image(systemName: "chevron.right")
                     .font(.caption)
-                    .foregroundColor(.white.opacity(0.3))
+                    .foregroundColor(Color.sonexMilk.opacity(0.3))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -472,7 +473,7 @@ struct SearchResultRowView: View {
             .cornerRadius(12)
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
+                    .strokeBorder(Color.sonexMilk.opacity(0.1), lineWidth: 0.5)
             )
         }
         .buttonStyle(PlainButtonStyle())
@@ -488,7 +489,7 @@ struct StatView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(.caption2)
-                .foregroundColor(.white.opacity(0.6))
+                .foregroundColor(Color.sonexMilk.opacity(0.6))
                 .fontWeight(.medium)
             
             Text(value)
@@ -514,9 +515,14 @@ struct CrateView: View {
                 // Crate body
                 ZStack {
                     // Crate image background
-                    Image("crate") // Using the crate asset from your project
+                    Image("crate")
                         .resizable()
                         .aspectRatio(contentMode: .fit)
+                        // Retro theme: the teal art becomes a classic red milk
+                        // crate (grayscale keeps the shading, then Spicy tint).
+                        .grayscale(1)
+                        .colorMultiply(Color(red: 0.93, green: 0.36, blue: 0.30))
+                        .brightness(-0.05)
                         .frame(height: 100)
                         .clipped()
                     
@@ -535,10 +541,10 @@ struct CrateView: View {
                         Text("\(crate.recordCount) records")
                             .font(.caption2)
                             .fontWeight(.regular)
-                            .foregroundColor(.white.opacity(0.8))
+                            .foregroundColor(Color.sonexMilk.opacity(0.8))
                             .padding(.horizontal, 6)
                             .padding(.vertical, 2)
-                            .background(.black.opacity(0.6))
+                            .background(Color.sonexEspresso.opacity(0.6))
                             .cornerRadius(3)
                             .padding(.bottom, 8)
                     }
@@ -549,7 +555,7 @@ struct CrateView: View {
             .cornerRadius(8)
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
+                    .strokeBorder(Color.sonexMilk.opacity(0.1), lineWidth: 0.5)
             )
         }
     }
@@ -557,16 +563,16 @@ struct CrateView: View {
     private func getCrateLabelColor() -> Color {
         switch crate.name {
         case "For Sale":
-            return Color.sonexAmber
+            return Color.sonexAccent
         case "Funk":
-            return .orange
+            return Color.sonexWarning
         default:
-            return .white
+            return Color.sonexMilk
         }
     }
     
     private func getCrateLabelBackground() -> Color {
-        return .black.opacity(0.8)
+        return Color.sonexEspresso.opacity(0.8)
     }
 }
 
@@ -574,9 +580,10 @@ struct RecordSpinesView: View {
     let count: Int
     
     // Predefined colors for record spines
+    // Retro record spines: brand colors plus warm mid-tones.
     private let spineColors: [Color] = [
-        .red, .blue, .green, .purple, .orange, .pink,
-        .yellow, .cyan, .mint, .indigo, .teal, .brown
+        .sonexSpicy, .sonexNeon, .sonexMilk, .sonexWarning, .sonexWine, .sonexOlive,
+        .sonexError, .sonexInfo, .sonexAccentDark, .sonexSecondary, .sonexAccentLight, .sonexSurfaceElevated
     ]
     
     var body: some View {
@@ -591,7 +598,7 @@ struct RecordSpinesView: View {
                 // Empty state - show a few muted spines
                 ForEach(0..<5, id: \.self) { _ in
                     Rectangle()
-                        .fill(Color.white.opacity(0.1))
+                        .fill(Color.sonexMilk.opacity(0.1))
                         .frame(width: CGFloat.random(in: 2...4))
                 }
             }
@@ -618,30 +625,30 @@ struct AddCrateSheet: View {
     var body: some View {
         NavigationView {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 24) {
                     Text("Create a new crate to organize your vinyl collection")
                         .font(.body)
-                        .foregroundColor(.white.opacity(0.8))
+                        .foregroundColor(Color.sonexMilk.opacity(0.8))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
                     
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Crate Name")
                             .font(.headline)
-                            .foregroundColor(.white)
+                            .foregroundColor(Color.sonexMilk)
                         
                         TextField("Enter crate name", text: $crateName)
                             .textFieldStyle(PlainTextFieldStyle())
-                            .foregroundColor(.white)
+                            .foregroundColor(Color.sonexMilk)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                             .background(Color.sonexSurface)
                             .cornerRadius(8)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8)
-                                    .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
+                                    .strokeBorder(Color.sonexMilk.opacity(0.1), lineWidth: 0.5)
                             )
                     }
                     .padding(.horizontal)
@@ -653,7 +660,7 @@ struct AddCrateSheet: View {
                             if isCreating {
                                 ProgressView()
                                     .scaleEffect(0.8)
-                                    .tint(.white)
+                                    .tint(Color.sonexMilk)
                             } else {
                                 Image(systemName: "plus")
                             }
@@ -661,10 +668,10 @@ struct AddCrateSheet: View {
                             Text(isCreating ? "Creating..." : "Create Crate")
                         }
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(Color.sonexTextOnAccent)
                         .frame(maxWidth: .infinity)
                         .padding()
-                        .background(Color.sonexAmber)
+                        .background(Color.sonexAccent)
                         .cornerRadius(12)
                     }
                     .disabled(crateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isCreating)
@@ -681,7 +688,7 @@ struct AddCrateSheet: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundColor(.white)
+                    .foregroundColor(Color.sonexMilk)
                 }
             }
         }

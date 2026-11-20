@@ -91,15 +91,15 @@ struct OwnRecordPicker: View {
                         HStack {
                             Text(model.selectedCrate?.name ?? "Choose a crate")
                                 .font(.subheadline.weight(.medium))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                             Spacer()
                             Image(systemName: "chevron.up.chevron.down")
                                 .font(.caption)
-                                .foregroundStyle(.white.opacity(0.5))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         }
                         .padding(.horizontal, 14)
                         .padding(.vertical, 11)
-                        .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+                        .background(Color.sonexMilk.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
                     }
                 }
 
@@ -143,30 +143,30 @@ struct CashAmountField: View {
             HStack(spacing: 6) {
                 Text("$")
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 TextField("0", text: $text)
                     .keyboardType(.decimalPad)
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white)
-                    .tint(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexMilk)
+                    .tint(Color.sonexAccent)
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 12)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
+            .background(Color.sonexMilk.opacity(0.08), in: RoundedRectangle(cornerRadius: 10))
 
             if !text.isEmpty, ExchangeLimits.parseCash(text) == nil {
                 Text("Enter an amount up to $\(Int(ExchangeLimits.maxCash).formatted()).")
                     .font(.caption)
-                    .foregroundStyle(.red.opacity(0.8))
+                    .foregroundStyle(Color.sonexError.opacity(0.8))
             } else if minimum > 0, let entered = ExchangeLimits.parseCash(text), entered < minimum {
                 Text("Cash offers start at $\(Int(minimum)).")
                     .font(.caption)
-                    .foregroundStyle(.red.opacity(0.8))
+                    .foregroundStyle(Color.sonexError.opacity(0.8))
             } else if let listed = askingPrice, listed > 0, let entered = ExchangeLimits.parseCash(text) {
                 let pct = Int((entered / listed) * 100)
                 Text("\(pct)% of asking price")
                     .font(.caption)
-                    .foregroundStyle(pct >= 100 ? Color.green : Color.sonexAmber)
+                    .foregroundStyle(pct >= 100 ? Color.sonexSuccess : Color.sonexAccent)
             }
         }
     }
@@ -179,7 +179,7 @@ struct ExchangeFieldLabel: View {
     var body: some View {
         Text(text)
             .font(.caption)
-            .foregroundStyle(.white.opacity(0.55))
+            .foregroundStyle(Color.sonexMilk.opacity(0.55))
             .textCase(.uppercase)
     }
 }
@@ -190,7 +190,7 @@ struct ExchangeZoneLabel: View {
         Text(text)
             .font(.caption)
             .fontWeight(.semibold)
-            .foregroundStyle(.white.opacity(0.55))
+            .foregroundStyle(Color.sonexMilk.opacity(0.55))
             .textCase(.uppercase)
             .tracking(0.5)
     }
@@ -201,11 +201,11 @@ struct ExchangeFormProgress: View {
     var body: some View {
         HStack(spacing: 10) {
             ProgressView()
-                .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
                 .scaleEffect(0.8)
             Text(label)
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, 20)
@@ -217,7 +217,7 @@ struct ExchangeFormNote: View {
     var body: some View {
         Text(text)
             .font(.subheadline)
-            .foregroundStyle(.white.opacity(0.4))
+            .foregroundStyle(Color.sonexMilk.opacity(0.4))
             .multilineTextAlignment(.center)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 20)
@@ -237,16 +237,16 @@ struct ExchangeSubmitButton: View {
             HStack(spacing: 10) {
                 if isBusy {
                     ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexCharcoal))
+                        .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexBackground))
                         .scaleEffect(0.85)
                 }
                 Text(isBusy ? busyTitle : title)
                     .font(.body.weight(.semibold))
             }
-            .foregroundStyle(Color.sonexCharcoal)
+            .foregroundStyle(Color.sonexBackground)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 16)
-            .background(isEnabled && !isBusy ? Color.sonexAmber : Color.white.opacity(0.15))
+            .background(isEnabled && !isBusy ? Color.sonexAccent : Color.sonexMilk.opacity(0.15))
             .clipShape(RoundedRectangle(cornerRadius: 14))
         }
         .disabled(!isEnabled || isBusy)
@@ -270,9 +270,9 @@ struct TradeRecordTile: View {
                             image.resizable().aspectRatio(1, contentMode: .fill)
                         default:
                             Rectangle()
-                                .fill(Color.white.opacity(0.08))
+                                .fill(Color.sonexMilk.opacity(0.08))
                                 .aspectRatio(1, contentMode: .fit)
-                                .overlay(Image(systemName: "music.note").foregroundStyle(.white.opacity(0.3)))
+                                .overlay(Image(systemName: "music.note").foregroundStyle(Color.sonexMilk.opacity(0.3)))
                         }
                     }
                     .clipShape(RoundedRectangle(cornerRadius: 6))
@@ -280,28 +280,28 @@ struct TradeRecordTile: View {
                     if isSelected {
                         Image(systemName: "checkmark.circle.fill")
                             .font(.system(size: 18, weight: .bold))
-                            .foregroundStyle(Color.sonexAmber)
-                            .background(Color.sonexCharcoal, in: Circle())
+                            .foregroundStyle(Color.sonexAccent)
+                            .background(Color.sonexBackground, in: Circle())
                             .padding(4)
                     }
                 }
 
                 Text(vinyl.title)
                     .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .lineLimit(2)
                     .fixedSize(horizontal: false, vertical: true)
 
                 Text(vinyl.artist)
                     .font(.system(size: 9))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
                     .lineLimit(1)
             }
             .padding(8)
-            .background(isSelected ? Color.sonexAmber.opacity(0.18) : Color.white.opacity(0.06))
+            .background(isSelected ? Color.sonexAccent.opacity(0.18) : Color.sonexMilk.opacity(0.06))
             .overlay(
                 RoundedRectangle(cornerRadius: 10)
-                    .stroke(isSelected ? Color.sonexAmber : Color.clear, lineWidth: 1.5)
+                    .stroke(isSelected ? Color.sonexAccent : Color.clear, lineWidth: 1.5)
             )
             .clipShape(RoundedRectangle(cornerRadius: 10))
             .animation(.easeInOut(duration: 0.15), value: isSelected)

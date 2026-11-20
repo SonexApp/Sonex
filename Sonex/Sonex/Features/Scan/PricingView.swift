@@ -37,24 +37,24 @@ struct PricingView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(registrationData.title)
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                             .lineLimit(1)
                         
                         Text(registrationData.artist)
                             .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                             .lineLimit(1)
                         
                         if let grade = registrationData.mediaGrade {
                             HStack(spacing: 4) {
                                 Text("\(grade.rawValue) condition")
                                 Circle()
-                                    .fill(.white.opacity(0.3))
+                                    .fill(Color.sonexMilk.opacity(0.3))
                                     .frame(width: 4, height: 4)
 //                                Text("US 1st pressing")
                             }
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         }
                     }
                     
@@ -76,15 +76,15 @@ struct PricingView: View {
                                 Text("WISHLIST ITEM")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white.opacity(0.7))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
                                 
                                 Text("Adding to Wishlist")
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                                 
                                 Text("This record will be saved to your wishlist for future purchase")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.5))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             }
                             
                             Spacer()
@@ -102,21 +102,21 @@ struct PricingView: View {
                             Text("LISTING")
                                 .font(.caption)
                                 .fontWeight(.medium)
-                                .foregroundStyle(.white.opacity(0.7))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.7))
                             
                             Text("List for Sale")
                                 .font(.headline)
-                                .foregroundStyle(registrationData.isWishlist ? .white.opacity(0.5) : .white)
+                                .foregroundStyle(registrationData.isWishlist ? Color.sonexMilk.opacity(0.5) : Color.sonexMilk)
                             
                             Text(registrationData.isWishlist ? "Not available for wishlist items" : "Other collectors will see this record")
                                 .font(.caption)
-                                .foregroundStyle(.white.opacity(0.5))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         }
                         
                         Spacer()
                         
                         Toggle("", isOn: $registrationData.forSale)
-                            .toggleStyle(SwitchToggleStyle(tint: Color.sonexAmber))
+                            .toggleStyle(SwitchToggleStyle(tint: Color.sonexAccent))
                             .disabled(registrationData.isWishlist)
                     }
                     .padding()
@@ -129,7 +129,7 @@ struct PricingView: View {
                             HStack {
                                 Text("Your Price")
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                                 Spacer()
                             }
                             
@@ -151,18 +151,18 @@ struct PricingView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Or enter custom price:")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.7))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
                                 
                                 HStack {
                                     Text("$")
                                         .font(.title3)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                     
                                     TextField("185", value: $registrationData.askingPrice, format: .number)
                                         .keyboardType(.decimalPad)
                                         .focused($isPriceFocused)
                                         .font(.title3)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 12)
@@ -192,7 +192,7 @@ struct PricingView: View {
                     HStack {
                         if isRegistering {
                             ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexCharcoal))
+                                .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexBackground))
                                 .scaleEffect(0.8)
                         }
                         
@@ -201,15 +201,15 @@ struct PricingView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
-                    .foregroundStyle(Color.sonexCharcoal)
-                    .background(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexBackground)
+                    .background(Color.sonexAccent)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .disabled(isRegistering)
                 .padding(.horizontal)
             }
             .padding(.bottom)
-            .background(Color.sonexCharcoal)
+            .background(Color.sonexBackground)
         }
         .onTapGesture {
             isPriceFocused = false
@@ -223,7 +223,7 @@ struct PricingView: View {
             .overlay {
                 Image(systemName: "music.note")
                     .font(.title3)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
             }
     }
     
@@ -332,8 +332,8 @@ struct PriceButton: View {
                 .fontWeight(.semibold)
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
-                .foregroundStyle(isSelected ? Color.sonexCharcoal : .white)
-                .background(isSelected ? Color.sonexAmber : Color.sonexSurface)
+                .foregroundStyle(isSelected ? Color.sonexBackground : Color.sonexMilk)
+                .background(isSelected ? Color.sonexAccent : Color.sonexSurface)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
         }
     }

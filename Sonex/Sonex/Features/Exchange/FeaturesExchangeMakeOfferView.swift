@@ -125,7 +125,7 @@ struct MakeOfferView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
 
                 ScrollView {
                     VStack(spacing: 24) {
@@ -145,7 +145,7 @@ struct MakeOfferView: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") { dismiss() }
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
             }
             .alert("Submission Error", isPresented: Binding(
@@ -179,10 +179,10 @@ struct MakeOfferView: View {
                         image.resizable().aspectRatio(1, contentMode: .fill)
                     default:
                         Rectangle()
-                            .fill(Color.white.opacity(0.08))
+                            .fill(Color.sonexMilk.opacity(0.08))
                             .overlay(
                                 Image(systemName: "music.note")
-                                    .foregroundStyle(.white.opacity(0.4))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.4))
                             )
                     }
                 }
@@ -193,25 +193,25 @@ struct MakeOfferView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(targetRecord.title)
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .lineLimit(2)
 
                     Text(targetRecord.artist)
                         .font(.subheadline)
-                        .foregroundStyle(Color.sonexAmber)
+                        .foregroundStyle(Color.sonexAccent)
                         .lineLimit(1)
 
                     if let price = targetRecord.askingPrice, price > 0 {
                         Text(String(format: "Listed at $%.0f", price))
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.55))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.55))
                     }
                 }
 
                 Spacer()
             }
             .padding(14)
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+            .background(Color.sonexMilk.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
         }
     }
 
@@ -227,7 +227,7 @@ struct MakeOfferView: View {
                     offerModeTab(mode)
                 }
             }
-            .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
+            .background(Color.sonexMilk.opacity(0.06), in: RoundedRectangle(cornerRadius: 10))
 
             // Mode content
             switch vm.offerMode {
@@ -248,10 +248,10 @@ struct MakeOfferView: View {
         } label: {
             Label(mode.rawValue, systemImage: mode.icon)
                 .font(.subheadline.weight(.semibold))
-                .foregroundStyle(isSelected ? Color.sonexCharcoal : .white.opacity(0.55))
+                .foregroundStyle(isSelected ? Color.sonexBackground : Color.sonexMilk.opacity(0.55))
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 10)
-                .background(isSelected ? Color.sonexAmber : Color.clear,
+                .background(isSelected ? Color.sonexAccent : Color.clear,
                             in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
@@ -281,21 +281,21 @@ struct MakeOfferView: View {
                 axis: .vertical
             )
             .lineLimit(4...8)
-            .foregroundStyle(.white)
-            .tint(Color.sonexAmber)
+            .foregroundStyle(Color.sonexMilk)
+            .tint(Color.sonexAccent)
             .padding(14)
-            .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
+            .background(Color.sonexMilk.opacity(0.08), in: RoundedRectangle(cornerRadius: 12))
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
                     .stroke(
-                        vm.messageText.isEmpty ? Color.clear : Color.sonexAmber.opacity(0.5),
+                        vm.messageText.isEmpty ? Color.clear : Color.sonexAccent.opacity(0.5),
                         lineWidth: 1
                     )
             )
 
             Text("This message will open the exchange thread.")
                 .font(.caption2)
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Color.sonexMilk.opacity(0.4))
         }
     }
 

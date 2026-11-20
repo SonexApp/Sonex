@@ -37,15 +37,15 @@ struct UserDetailsView: View {
 
     private var content: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             
             if isLoadingProfile {
                 VStack(spacing: 16) {
                     ProgressView()
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                     Text("Loading profile...")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
             } else if let userProfile = userProfile {
                 ScrollView {
@@ -58,17 +58,17 @@ struct UserDetailsView: View {
                             // User Names
                             Text(userProfile.displayName ?? userProfile.username)
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                             
                             Text("@\(userProfile.username)")
                                 .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.8))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.8))
                             
                             // Bio section
                             if let bio = userProfile.bio, !bio.isEmpty {
                                 Text(bio)
                                     .font(.body)
-                                    .foregroundStyle(.white.opacity(0.8))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.8))
                                     .multilineTextAlignment(.center)
                                     .padding(.horizontal, 16)
                             }
@@ -104,15 +104,15 @@ struct UserDetailsView: View {
                 VStack(spacing: 16) {
                     Image(systemName: "person.slash")
                         .font(.system(size: 48))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("User not found")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("This user may have been deleted or does not exist")
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
@@ -161,7 +161,7 @@ extension UserDetailsView {
             .overlay {
                 Text(avatarInitials(for: user))
                     .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Color.sonexEspresso)
             }
     }
     
@@ -183,7 +183,7 @@ extension UserDetailsView {
             HStack(spacing: 8) {
                 if isUpdatingFollowStatus {
                     ProgressView()
-                        .tint(.black)
+                        .tint(Color.sonexEspresso)
                         .scaleEffect(0.8)
                 } else {
                     Image(systemName: isFollowing ? "person.fill.checkmark" : "person.fill.badge.plus")
@@ -193,15 +193,15 @@ extension UserDetailsView {
                         .font(.system(size: 16, weight: .semibold))
                 }
             }
-            .foregroundStyle(isFollowing ? .white : .black)
+            .foregroundStyle(isFollowing ? Color.sonexMilk : .black)
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
-            .background(isFollowing ? Color.sonexSurface : Color.sonexAmber)
+            .background(isFollowing ? Color.sonexSurface : Color.sonexAccent)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay {
                 if isFollowing {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(.white.opacity(0.2), lineWidth: 1)
+                        .strokeBorder(Color.sonexMilk.opacity(0.2), lineWidth: 1)
                 }
             }
         }
@@ -215,14 +215,14 @@ extension UserDetailsView {
             HStack {
                 Text("Discover Posts")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 
                 Spacer()
                 
                 if isLoadingDiscoverPosts {
                     ProgressView()
                         .scaleEffect(0.8)
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                 }
             }
             
@@ -230,11 +230,11 @@ extension UserDetailsView {
                 VStack(spacing: 8) {
                     Image(systemName: "location.circle")
                         .font(.system(size: 24))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("No discover posts yet")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 80)
@@ -258,14 +258,14 @@ extension UserDetailsView {
             HStack {
                 Text("Events & RSVPs")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 
                 Spacer()
                 
                 if isLoadingRSVPPosts {
                     ProgressView()
                         .scaleEffect(0.8)
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                 }
             }
             
@@ -273,11 +273,11 @@ extension UserDetailsView {
                 VStack(spacing: 8) {
                     Image(systemName: "calendar.circle")
                         .font(.system(size: 24))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("No RSVPs yet")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 80)
@@ -509,11 +509,11 @@ struct UserStatsDisplayView: View {
                     Text("\(stats.followingCount)")
                         .font(.title2)
                         .fontWeight(.bold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("Following")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
@@ -524,11 +524,11 @@ struct UserStatsDisplayView: View {
                     Text("\(stats.followersCount)")
                         .font(.title2)
                         .fontWeight(.bold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("Followers")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
@@ -541,11 +541,11 @@ struct UserStatsDisplayView: View {
                 Text("\(stats.totalRecordsCount)")
                     .font(.title2)
                     .fontWeight(.bold)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 
                 Text("Records Owned")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 12)
@@ -573,11 +573,11 @@ struct StatDisplayItemView: View {
             Text("\(value)")
                 .font(.title2)
                 .fontWeight(.bold)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
             
             Text(title)
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
         }
     }
 }
@@ -607,19 +607,19 @@ struct UserDiscoverPostPreviewCard: View {
                     Text(title)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .lineLimit(2)
                 } else {
                     Text(post.type.displayName)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 
                 if let description = post.description, !description.isEmpty {
                     Text(description)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         .lineLimit(3)
                 }
                 
@@ -627,11 +627,11 @@ struct UserDiscoverPostPreviewCard: View {
                     HStack(spacing: 4) {
                         Image(systemName: "location")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         
                         Text(address)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             .lineLimit(1)
                     }
                 }
@@ -641,11 +641,11 @@ struct UserDiscoverPostPreviewCard: View {
                     HStack(spacing: 4) {
                         Image(systemName: post.timingIcon)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
 
                         Text(timing)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             .lineLimit(1)
                     }
                 }
@@ -657,7 +657,7 @@ struct UserDiscoverPostPreviewCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
+                .strokeBorder(Color.sonexMilk.opacity(0.08), lineWidth: 0.5)
         }
     }
 }
@@ -704,19 +704,19 @@ struct UserRSVPPostPreviewCard: View {
                     Text(title)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .lineLimit(2)
                 } else {
                     Text(postWithRSVP.post.type.displayName)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 
                 if let description = postWithRSVP.post.description, !description.isEmpty {
                     Text(description)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         .lineLimit(3)
                 }
                 
@@ -724,11 +724,11 @@ struct UserRSVPPostPreviewCard: View {
                     HStack(spacing: 4) {
                         Image(systemName: "location")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         
                         Text(address)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             .lineLimit(1)
                     }
                 }
@@ -737,11 +737,11 @@ struct UserRSVPPostPreviewCard: View {
                     HStack(spacing: 4) {
                         Image(systemName: postWithRSVP.post.timingIcon)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
 
                         Text(timing)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             .lineLimit(1)
                     }
                 }
@@ -753,7 +753,7 @@ struct UserRSVPPostPreviewCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
+                .strokeBorder(Color.sonexMilk.opacity(0.08), lineWidth: 0.5)
         }
     }
 }
@@ -773,28 +773,28 @@ struct UserFollowingOverlayView: View {
     
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             
             if isLoading {
                 VStack(spacing: 16) {
                     ProgressView()
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                     Text("Loading following...")
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
             } else if let errorMessage = errorMessage {
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 48))
-                        .foregroundStyle(Color.red.opacity(0.6))
+                        .foregroundStyle(Color.sonexError.opacity(0.6))
                     
                     Text("Error loading following")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text(errorMessage)
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
@@ -802,15 +802,15 @@ struct UserFollowingOverlayView: View {
                 VStack(spacing: 16) {
                     Image(systemName: "person.2")
                         .font(.system(size: 48))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("Not following anyone yet")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("This user isn't following anyone")
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
@@ -820,22 +820,22 @@ struct UserFollowingOverlayView: View {
                         HStack {
                             // User avatar placeholder
                             Circle()
-                                .fill(Color.sonexAmber)
+                                .fill(Color.sonexAccent)
                                 .frame(width: 44, height: 44)
                                 .overlay {
                                     Text(relation.user.username.prefix(1).uppercased())
                                         .font(.headline)
-                                        .foregroundStyle(.black)
+                                        .foregroundStyle(Color.sonexEspresso)
                                 }
                             
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(relation.user.displayName ?? relation.user.username)
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                                 
                                 Text("@\(relation.user.username)")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             }
                             
                             Spacer()
@@ -856,7 +856,7 @@ struct UserFollowingOverlayView: View {
                 Button("Done") {
                     dismiss()
                 }
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
             }
         }
         .onAppear {
@@ -923,28 +923,28 @@ struct UserFollowersOverlayView: View {
     
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             
             if isLoading {
                 VStack(spacing: 16) {
                     ProgressView()
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                     Text("Loading followers...")
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
             } else if let errorMessage = errorMessage {
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 48))
-                        .foregroundStyle(Color.red.opacity(0.6))
+                        .foregroundStyle(Color.sonexError.opacity(0.6))
                     
                     Text("Error loading followers")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text(errorMessage)
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
@@ -952,15 +952,15 @@ struct UserFollowersOverlayView: View {
                 VStack(spacing: 16) {
                     Image(systemName: "person.2")
                         .font(.system(size: 48))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("No followers yet")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("This user has no followers")
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
@@ -970,22 +970,22 @@ struct UserFollowersOverlayView: View {
                         HStack {
                             // User avatar placeholder
                             Circle()
-                                .fill(Color.sonexAmber)
+                                .fill(Color.sonexAccent)
                                 .frame(width: 44, height: 44)
                                 .overlay {
                                     Text(relation.user.username.prefix(1).uppercased())
                                         .font(.headline)
-                                        .foregroundStyle(.black)
+                                        .foregroundStyle(Color.sonexEspresso)
                                 }
                             
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(relation.user.displayName ?? relation.user.username)
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                                 
                                 Text("@\(relation.user.username)")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             }
                             
                             Spacer()
@@ -1006,7 +1006,7 @@ struct UserFollowersOverlayView: View {
                 Button("Done") {
                     dismiss()
                 }
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
             }
         }
         .onAppear {

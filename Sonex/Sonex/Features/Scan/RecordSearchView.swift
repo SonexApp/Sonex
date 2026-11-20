@@ -28,7 +28,7 @@ struct RecordSearchView: View {
     var body: some View {
         VStack(spacing: 0) {
             searchBarSection
-            Divider().background(Color.white.opacity(0.15))
+            Divider().background(Color.sonexMilk.opacity(0.15))
             resultsSection
         }
         .onAppear {
@@ -50,11 +50,11 @@ struct RecordSearchView: View {
     private var searchBarSection: some View {
         HStack(spacing: 12) {
             Image(systemName: "magnifyingglass")
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
 
             TextField("Album, artist, or both", text: $query)
                 .focused($isQueryFocused)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
                 .autocorrectionDisabled()
                 .submitLabel(.search)
                 .onChange(of: query) { _, newValue in
@@ -67,7 +67,7 @@ struct RecordSearchView: View {
             if isSearching {
                 ProgressView()
                     .scaleEffect(0.8)
-                    .tint(.white.opacity(0.6))
+                    .tint(Color.sonexMilk.opacity(0.6))
             } else if !query.isEmpty {
                 Button {
                     query = ""
@@ -76,7 +76,7 @@ struct RecordSearchView: View {
                     searchTask?.cancel()
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                 }
             }
         }
@@ -105,14 +105,14 @@ struct RecordSearchView: View {
             Spacer()
             Image(systemName: "record.circle")
                 .font(.system(size: 56))
-                .foregroundStyle(Color.sonexAmber.opacity(0.6))
+                .foregroundStyle(Color.sonexAccent.opacity(0.6))
             Text("Search for a record")
                 .font(.title3)
                 .fontWeight(.semibold)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
             Text("Type an album, an artist, or both — like \u{201C}Olivia Rodrigo GUTS\u{201D}. Add \u{201C} - \u{201D} between them to be exact: \u{201C}Olivia Rodrigo - GUTS\u{201D}.")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 48)
             Spacer()
@@ -124,10 +124,10 @@ struct RecordSearchView: View {
             Spacer()
             ProgressView()
                 .scaleEffect(1.4)
-                .tint(Color.sonexAmber)
+                .tint(Color.sonexAccent)
             Text("Searching…")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
             Spacer()
         }
     }
@@ -137,13 +137,13 @@ struct RecordSearchView: View {
             Spacer()
             Image(systemName: "questionmark.circle")
                 .font(.system(size: 48))
-                .foregroundStyle(.white.opacity(0.3))
+                .foregroundStyle(Color.sonexMilk.opacity(0.3))
             Text("No results found")
                 .font(.headline)
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(Color.sonexMilk.opacity(0.8))
             Text("Try a different spelling, fewer words, or \u{201C}Artist - Album\u{201D}.")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 48)
 
@@ -154,10 +154,10 @@ struct RecordSearchView: View {
                 Text("Continue with \"\(query)\"")
                     .font(.subheadline)
                     .fontWeight(.medium)
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .padding(.horizontal, 24)
                     .padding(.vertical, 10)
-                    .background(Color.sonexAmber.opacity(0.15))
+                    .background(Color.sonexAccent.opacity(0.15))
                     .clipShape(RoundedRectangle(cornerRadius: 20))
             }
             .padding(.top, 8)
@@ -171,7 +171,7 @@ struct RecordSearchView: View {
             LazyVStack(spacing: 0) {
                 ForEach(results) { result in
                     resultRow(result)
-                    Divider().background(Color.white.opacity(0.08))
+                    Divider().background(Color.sonexMilk.opacity(0.08))
                 }
             }
             .padding(.bottom, 40)
@@ -201,13 +201,13 @@ struct RecordSearchView: View {
                             default:
                                 Image(systemName: "record.circle")
                                     .font(.title2)
-                                    .foregroundStyle(Color.sonexAmber.opacity(0.7))
+                                    .foregroundStyle(Color.sonexAccent.opacity(0.7))
                             }
                         }
                     } else {
                         Image(systemName: "record.circle")
                             .font(.title2)
-                            .foregroundStyle(Color.sonexAmber.opacity(0.7))
+                            .foregroundStyle(Color.sonexAccent.opacity(0.7))
                     }
                 }
 
@@ -216,37 +216,37 @@ struct RecordSearchView: View {
                         Text(result.title)
                             .font(.subheadline)
                             .fontWeight(.semibold)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                             .lineLimit(1)
 
                         // Source badge
                         if result.source == .musicKit {
                             Image(systemName: "applelogo")
                                 .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(Color.sonexAmber.opacity(0.85))
+                                .foregroundStyle(Color.sonexAccent.opacity(0.85))
                         }
                     }
 
                     Text(result.artist)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .lineLimit(1)
 
                     HStack(spacing: 6) {
                         if let year = result.year {
                             Text(String(year))
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.45))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.45))
                         }
                         if let label = result.label {
                             if result.year != nil {
                                 Circle()
-                                    .fill(.white.opacity(0.3))
+                                    .fill(Color.sonexMilk.opacity(0.3))
                                     .frame(width: 3, height: 3)
                             }
                             Text(label)
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.45))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.45))
                                 .lineLimit(1)
                         }
                     }
@@ -256,7 +256,7 @@ struct RecordSearchView: View {
 
                 Image(systemName: "chevron.right")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.3))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.3))
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
@@ -364,10 +364,10 @@ struct RecordSearchView: View {
     @Previewable @State var sample = VinylRegistrationData()
     NavigationStack {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             RecordSearchView(registrationData: sample)
         }
-        .toolbarBackground(Color.sonexCharcoal, for: .navigationBar)
+        .toolbarBackground(Color.sonexBackground, for: .navigationBar)
         .toolbarColorScheme(.dark, for: .navigationBar)
     }
 }

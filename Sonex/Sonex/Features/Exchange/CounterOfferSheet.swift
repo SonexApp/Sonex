@@ -113,7 +113,7 @@ struct CounterOfferSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
                         // Cash first, then records (owner, Nov 20).
@@ -135,7 +135,7 @@ struct CounterOfferSheet: View {
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }.foregroundStyle(.white)
+                    Button("Cancel") { dismiss() }.foregroundStyle(Color.sonexMilk)
                 }
             }
             .alert("Couldn't send counter", isPresented: Binding(
@@ -168,15 +168,15 @@ struct CounterOfferSheet: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Include their trade record")
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 Text("Turn off to ask for cash only.")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
             }
         }
-        .tint(Color.sonexAmber)
+        .tint(Color.sonexAccent)
         .padding(14)
-        .background(Color.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .background(Color.sonexMilk.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var footer: some View {
@@ -184,7 +184,7 @@ struct CounterOfferSheet: View {
             if let hint = vm.validationHint {
                 Text(hint)
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
                     .frame(maxWidth: .infinity)
             }
             ExchangeSubmitButton(title: "Send Counter", busyTitle: "Sending…",

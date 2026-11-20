@@ -65,12 +65,12 @@ extension CoverSelectionView {
             Text("SELECT ALBUM COVER")
                 .font(.caption)
                 .fontWeight(.bold)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
                 .frame(maxWidth: .infinity, alignment: .leading)
 
             Text("Choose the pressing art that matches your record. All options are sourced from the MusicBrainz Cover Art Archive.")
                 .font(.caption2)
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.horizontal, 32)
@@ -82,10 +82,10 @@ extension CoverSelectionView {
         VStack(spacing: 16) {
             ProgressView()
                 .scaleEffect(1.4)
-                .tint(.white)
+                .tint(Color.sonexMilk)
             Text("Fetching available artwork…")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 48)
@@ -96,13 +96,13 @@ extension CoverSelectionView {
         VStack(spacing: 12) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 40))
-                .foregroundStyle(.yellow)
+                .foregroundStyle(Color.sonexWarning)
             Text("Couldn't load artwork")
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
             Text(message)
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
             Button("Try Again") {
@@ -110,7 +110,7 @@ extension CoverSelectionView {
             }
             .font(.subheadline)
             .fontWeight(.medium)
-            .foregroundStyle(Color.sonexAmber)
+            .foregroundStyle(Color.sonexAccent)
         }
         .frame(maxWidth: .infinity)
         .padding(.top, 40)
@@ -121,13 +121,13 @@ extension CoverSelectionView {
         VStack(spacing: 12) {
             Image(systemName: "photo.slash")
                 .font(.system(size: 40))
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Color.sonexMilk.opacity(0.4))
             Text("No artwork found")
                 .font(.headline)
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(Color.sonexMilk.opacity(0.8))
             Text("No cover art is available on the Cover Art Archive for this release. You can skip this step and add artwork later.")
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
         }
@@ -142,7 +142,7 @@ extension CoverSelectionView {
             HStack {
                 Text("\(coverOptions.count) option\(coverOptions.count == 1 ? "" : "s") found")
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
                 Spacer()
             }
             .padding(.horizontal, 32)
@@ -172,7 +172,7 @@ extension CoverSelectionView {
     private var bottomButtonSection: some View {
         VStack(spacing: 0) {
             Divider()
-                .background(Color.white.opacity(0.2))
+                .background(Color.sonexMilk.opacity(0.2))
 
             VStack(spacing: 12) {
                 // Collection type choice — primary action pair
@@ -190,8 +190,8 @@ extension CoverSelectionView {
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
-                        .foregroundStyle(Color.sonexCharcoal)
-                        .background(Color.sonexAmber)
+                        .foregroundStyle(Color.sonexBackground)
+                        .background(Color.sonexAccent)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
 
@@ -208,7 +208,7 @@ extension CoverSelectionView {
                         }
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .background(Color.pink.opacity(0.85))
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
@@ -221,7 +221,7 @@ extension CoverSelectionView {
                     Text("Back")
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
             }
             .padding(.horizontal, 32)
@@ -290,7 +290,7 @@ private struct CoverOptionCell: View {
                     case .empty:
                         ZStack {
                             Color.sonexSurface
-                            ProgressView().tint(.white.opacity(0.6))
+                            ProgressView().tint(Color.sonexMilk.opacity(0.6))
                         }
                     case .success(let image):
                         image
@@ -300,7 +300,7 @@ private struct CoverOptionCell: View {
                         ZStack {
                             Color.sonexSurface
                             Image(systemName: "photo")
-                                .foregroundStyle(.white.opacity(0.3))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.3))
                         }
                     @unknown default:
                         Color.sonexSurface
@@ -312,7 +312,7 @@ private struct CoverOptionCell: View {
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(
-                            isSelected ? Color.sonexAmber : Color.white.opacity(0.15),
+                            isSelected ? Color.sonexAccent : Color.sonexMilk.opacity(0.15),
                             lineWidth: isSelected ? 3 : 1
                         )
                 )
@@ -321,7 +321,7 @@ private struct CoverOptionCell: View {
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
                         .font(.system(size: 22, weight: .bold))
-                        .foregroundStyle(Color.sonexAmber)
+                        .foregroundStyle(Color.sonexAccent)
                         .background(Color.black.clipShape(Circle()))
                         .padding(6)
                         .transition(.scale.combined(with: .opacity))
@@ -337,7 +337,7 @@ private struct CoverOptionCell: View {
     @Previewable @State var sample = VinylRegistrationData()
     NavigationStack {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             CoverSelectionView(registrationData: sample)
         }
     }

@@ -4303,9 +4303,9 @@ public enum RSVPStatus: String, Codable, CaseIterable {
     
     public var color: Color {
         switch self {
-        case .interested: return .orange
-        case .going: return .green
-        case .notGoing: return .red
+        case .interested: return Color.sonexWarning
+        case .going: return Color.sonexAccent
+        case .notGoing: return Color.sonexError
         }
     }
 }
@@ -4359,7 +4359,7 @@ struct CachedAsyncImageView<Placeholder: View>: View {
             } else {
                 // Fallback placeholder for failed loads
                 Image(systemName: "photo")
-                    .foregroundColor(.gray)
+                    .foregroundColor(Color.sonexTextTertiary)
             }
         }
         .task(id: url) {

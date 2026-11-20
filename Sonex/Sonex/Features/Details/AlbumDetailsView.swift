@@ -79,7 +79,7 @@ struct AlbumDetailsView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 ScrollView {
                     VStack(spacing: 24) {
@@ -114,7 +114,7 @@ struct AlbumDetailsView: View {
 //                    Button("Close") {
 //                        dismiss()
 //                    }
-//                    .foregroundStyle(.white)
+//                    .foregroundStyle(Color.sonexMilk)
 //                }
 //            }
         }
@@ -178,16 +178,16 @@ struct AlbumDetailsView: View {
                 // Disk-cached so the cover shows offline (SNX-30).
                 CachedAsyncImageView(url: vinyl.coverArtUrl) {
                     RoundedRectangle(cornerRadius: 12)
-                        .fill(Color.gray.opacity(0.3))
+                        .fill(Color.sonexSurfaceElevated.opacity(0.3))
                         .overlay {
                             if isUploadingImage {
                                 ProgressView()
-                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                    .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
                                     .scaleEffect(1.2)
                             } else {
                                 Image(systemName: "music.note")
                                     .font(.system(size: 40))
-                                    .foregroundStyle(.white.opacity(0.5))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             }
                         }
                 }
@@ -200,15 +200,15 @@ struct AlbumDetailsView: View {
                     // Loading overlay for upload
                     if isUploadingImage {
                         RoundedRectangle(cornerRadius: 12)
-                            .fill(.black.opacity(0.5))
+                            .fill(Color.sonexEspresso.opacity(0.5))
                             .overlay(
                                 VStack {
                                     ProgressView()
-                                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                        .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
                                         .scaleEffect(1.2)
                                     Text("Uploading...")
                                         .font(.caption)
-                                        .foregroundColor(.white)
+                                        .foregroundColor(Color.sonexMilk)
                                         .padding(.top, 8)
                                 }
                             )
@@ -222,14 +222,14 @@ struct AlbumDetailsView: View {
                     }) {
                         Image(systemName: "camera.fill")
                             .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(.white)
+                            .foregroundColor(Color.sonexMilk)
                             .frame(width: 32, height: 32)
                             .background(
                                 Circle()
-                                    .fill(.black.opacity(0.7))
+                                    .fill(Color.sonexEspresso.opacity(0.7))
                                     .overlay(
                                         Circle()
-                                            .stroke(.white.opacity(0.3), lineWidth: 1)
+                                            .stroke(Color.sonexMilk.opacity(0.3), lineWidth: 1)
                                     )
                             )
                     }
@@ -244,7 +244,7 @@ struct AlbumDetailsView: View {
                     Text(vinyl.title)
                         .font(.title2)
                         .fontWeight(.semibold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .multilineTextAlignment(.center)
                     
                     // Hide grade display for wishlist items
@@ -252,23 +252,23 @@ struct AlbumDetailsView: View {
                         Text("\(vinyl.mediaGrade?.rawValue ?? "N/A")/\(vinyl.sleeveGrade?.rawValue ?? "N/A")")
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Color.sonexEspresso)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
-                            .background(Color.sonexAmber)
+                            .background(Color.sonexAccent)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
                 }
                 
                 Text(vinyl.artist)
                     .font(.subheadline)
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .multilineTextAlignment(.center)
                 
                 if let format = vinyl.format {
                     Text(format)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         .multilineTextAlignment(.center)
                 }
             }
@@ -290,18 +290,18 @@ struct AlbumDetailsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("OWNER")
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 Text(ownerName)
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             }
                             
                             Spacer()
                             
                             Image(systemName: "chevron.right")
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.4))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.4))
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
@@ -333,14 +333,14 @@ struct AlbumDetailsView: View {
                     HStack {
                         Text("No additional details available")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                         Spacer()
                     }
                 }
             }
-            .background(Color.white.opacity(0.1))
+            .background(Color.sonexMilk.opacity(0.1))
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
     }
@@ -353,20 +353,20 @@ struct AlbumDetailsView: View {
                 if let label = vinyl.label, !label.isEmpty {
                     Text(label)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         .multilineTextAlignment(.center)
                 }
                 
                 if let label = vinyl.label, !label.isEmpty, let year = vinyl.year {
                     Text("•")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                 }
                 
                 if let year = vinyl.year {
                     Text(String(year))
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                 }
             }
             
@@ -401,7 +401,7 @@ struct AlbumDetailsView: View {
                 }
                 
                 Divider()
-                    .background(.white.opacity(0.2))
+                    .background(Color.sonexMilk.opacity(0.2))
                     .padding(.horizontal, 16)
                 
                 // Grade Notes
@@ -425,7 +425,7 @@ struct AlbumDetailsView: View {
                 }
                 
                 Divider()
-                    .background(.white.opacity(0.2))
+                    .background(Color.sonexMilk.opacity(0.2))
                     .padding(.horizontal, 16)
                 
                 // Edition Notes
@@ -450,7 +450,7 @@ struct AlbumDetailsView: View {
                     )
                 }
             }
-            .background(Color.white.opacity(0.1))
+            .background(Color.sonexMilk.opacity(0.1))
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
         .sheet(isPresented: $showingLocationEditor) {
@@ -521,20 +521,20 @@ struct AlbumDetailsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("STORED IN")
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 Text(primaryCrateName)
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             }
                             Spacer()
                             Text("Wishlist items")
                                 .font(.caption)
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                     } else {
                         settingsRow(title: "STORED IN", value: primaryCrateName, action: {
                             showingCrateSelection = true
@@ -551,31 +551,31 @@ struct AlbumDetailsView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("BOUGHT THIS ALBUM?")
                                         .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                     Text("Add to Collection")
                                         .font(.caption)
                                         .fontWeight(.medium)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                 }
                                 Spacer()
                                 Image(systemName: "plus.circle.fill")
                                     .font(.system(size: 16))
-                                    .foregroundColor(Color.sonexAmber)
+                                    .foregroundColor(Color.sonexAccent)
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                         }
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                     } else if isTagged {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("NFC TAG")
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 Text("Tagged")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             }
                             Spacer()
                             Button("Remove") {
@@ -583,37 +583,37 @@ struct AlbumDetailsView: View {
                             }
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundColor(.red)
+                            .foregroundColor(Color.sonexError)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                     } else {
                         Button(action: { Task { await addSpinTag() } }) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("NFC TAG")
                                         .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                     Text("Not Tagged")
                                         .font(.caption)
                                         .fontWeight(.medium)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                 }
                                 Spacer()
                                 if isLinkingTag {
-                                    ProgressView().tint(Color.sonexAmber)
+                                    ProgressView().tint(Color.sonexAccent)
                                 } else {
                                     Text("+ Add Tag")
                                         .font(.caption)
                                         .fontWeight(.medium)
-                                        .foregroundColor(Color.sonexAmber)
+                                        .foregroundColor(Color.sonexAccent)
                                 }
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                         }
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                     }
                 } else {
                     // Non-owner view - show collection status
@@ -621,18 +621,18 @@ struct AlbumDetailsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("IN YOUR COLLECTION")
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             
                             if isCheckingUserCollection {
                                 Text("Checking...")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             } else {
                                 Text(existsInUserCollection ? "Yes" : "No")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             }
                         }
                         
@@ -656,14 +656,14 @@ struct AlbumDetailsView: View {
                                 }
                                 .font(.caption)
                                 .fontWeight(.medium)
-                                .foregroundColor(Color.sonexAmber)
+                                .foregroundColor(Color.sonexAccent)
                             }
                             .disabled(isAddingToWishlist)
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                    .background(Color.white.opacity(0.1))
+                    .background(Color.sonexMilk.opacity(0.1))
                 }
                 
                 if shouldShowOwnerControls && !isInWishlistCrate {
@@ -671,11 +671,11 @@ struct AlbumDetailsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("LISTING")
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             Text(vinyl.forSale ? "Listed" : "Not Listed")
                                 .font(.caption)
                                 .fontWeight(.medium)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                         }
                         
                         Spacer()
@@ -685,10 +685,10 @@ struct AlbumDetailsView: View {
                                 Text("$\(Int(askingPrice))")
                                     .font(.subheadline)
                                     .fontWeight(.bold)
-                                    .foregroundColor(Color.sonexAmber)
+                                    .foregroundColor(Color.sonexAccent)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
-                                    .background(Color.sonexAmber.opacity(0.2))
+                                    .background(Color.sonexAccent.opacity(0.2))
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                                 
                                 Button("Edit") {
@@ -696,7 +696,7 @@ struct AlbumDetailsView: View {
                                 }
                                 .font(.caption)
                                 .fontWeight(.medium)
-                                .foregroundColor(Color.sonexAmber)
+                                .foregroundColor(Color.sonexAccent)
                             }
                         } else if vinyl.forSale {
                             Button("Set Price") {
@@ -704,20 +704,20 @@ struct AlbumDetailsView: View {
                             }
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundColor(Color.sonexAmber)
+                            .foregroundColor(Color.sonexAccent)
                         } else {
                             Button("List") {
                                 showingPricingEditor = true
                             }
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundColor(Color.sonexAmber)
+                            .foregroundColor(Color.sonexAccent)
                         }
                         
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                    .background(Color.white.opacity(0.1))
+                    .background(Color.sonexMilk.opacity(0.1))
                     
                     if !isInWishlistCrate {
                         Button(action: {
@@ -727,22 +727,22 @@ struct AlbumDetailsView: View {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("ARTIFACTS")
                                         .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                     Text("0 linked")
                                         .font(.caption)
                                         .fontWeight(.medium)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                 }
                                 Spacer()
                                 Text("+ Add")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundColor(Color.sonexAmber)
+                                    .foregroundColor(Color.sonexAccent)
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                         }
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                     }
                 }
             }
@@ -792,10 +792,10 @@ struct AlbumDetailsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(isInWishlistCrate ? "REMOVE FROM WISHLIST" : "DELETE RECORD")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         Text(isInWishlistCrate ? "Remove this item from your wishlist" : "Permanently remove this record from your collection")
                             .font(.caption)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                             .multilineTextAlignment(.leading)
                     }
                     
@@ -803,17 +803,17 @@ struct AlbumDetailsView: View {
                     
                     if isDeletingRecord {
                         ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .red))
+                            .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexError))
                             .scaleEffect(0.8)
                     } else {
                         Image(systemName: isInWishlistCrate ? "heart.slash" : "trash")
                             .font(.caption)
-                            .foregroundColor(.red)
+                            .foregroundColor(Color.sonexError)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .background(Color.red.opacity(0.1))
+                .background(Color.sonexError.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
             .disabled(isDeletingRecord)
@@ -847,17 +847,17 @@ struct AlbumDetailsView: View {
     private func sectionHeader(_ title: String) -> some View {
         HStack {
             Rectangle()
-                .fill(.white.opacity(0.3))
+                .fill(Color.sonexMilk.opacity(0.3))
                 .frame(height: 1)
             
             Text(title)
                 .font(.caption2)
                 .fontWeight(.medium)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 .padding(.horizontal, 12)
             
             Rectangle()
-                .fill(.white.opacity(0.3))
+                .fill(Color.sonexMilk.opacity(0.3))
                 .frame(height: 1)
         }
         .padding(.bottom, 8)
@@ -870,11 +870,11 @@ struct AlbumDetailsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     Text(value)
                         .font(.caption)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 Spacer()
             }
@@ -883,7 +883,7 @@ struct AlbumDetailsView: View {
             
             if !isLast {
                 Divider()
-                    .background(.white.opacity(0.2))
+                    .background(Color.sonexMilk.opacity(0.2))
                     .padding(.horizontal, 16)
             }
         }
@@ -896,21 +896,21 @@ struct AlbumDetailsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     Text(value)
                         .font(.caption)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.caption)
-                    .foregroundColor(Color.sonexAmber)
+                    .foregroundColor(Color.sonexAccent)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background(Color.white.opacity(0.1))
+        .background(Color.sonexMilk.opacity(0.1))
     }
     
     @ViewBuilder
@@ -919,17 +919,17 @@ struct AlbumDetailsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 
                 if let value = value, !value.isEmpty {
                     Text(value)
                         .font(.caption)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .multilineTextAlignment(.leading)
                 } else {
                     Text(placeholder)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         .multilineTextAlignment(.leading)
                 }
             }
@@ -937,7 +937,7 @@ struct AlbumDetailsView: View {
             Text("Edit")
                 .font(.caption)
                 .fontWeight(.medium)
-                .foregroundColor(Color.sonexAmber)
+                .foregroundColor(Color.sonexAccent)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -949,17 +949,17 @@ struct AlbumDetailsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 
                 if let value = value, !value.isEmpty {
                     Text(value)
                         .font(.caption)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .multilineTextAlignment(.leading)
                 } else {
                     Text(placeholder)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         .multilineTextAlignment(.leading)
                 }
             }
@@ -1540,17 +1540,17 @@ struct LocationNoteEditorView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Location Note")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("Add notes to help you find \"\(vinylTitle)\" in your collection")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     }
                     
                     TextField("e.g., Bedroom shelf, top row, third from left", text: $locationNote, axis: .vertical)
@@ -1569,7 +1569,7 @@ struct LocationNoteEditorView: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .disabled(isUpdating)
                 }
                 
@@ -1577,7 +1577,7 @@ struct LocationNoteEditorView: View {
                     Button("Save") {
                         onSave(locationNote)
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .disabled(isUpdating)
                 }
             }
@@ -1601,17 +1601,17 @@ struct GradeNotesEditorView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Grade Notes")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("Add notes about the condition and grading of \"\(vinylTitle)\"")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     }
                     
                     TextField("e.g., Minor scuffs on side A, excellent overall condition", text: $gradeNotes, axis: .vertical)
@@ -1630,7 +1630,7 @@ struct GradeNotesEditorView: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .disabled(isUpdating)
                 }
                 
@@ -1638,7 +1638,7 @@ struct GradeNotesEditorView: View {
                     Button("Save") {
                         onSave(gradeNotes)
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .disabled(isUpdating)
                 }
             }
@@ -1662,17 +1662,17 @@ struct EditionNotesEditorView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Edition Notes")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("Add notes about this specific edition or pressing of \"\(vinylTitle)\"")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     }
                     
                     TextField("e.g., Limited edition colored vinyl, includes bonus tracks", text: $editionNotes, axis: .vertical)
@@ -1691,7 +1691,7 @@ struct EditionNotesEditorView: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .disabled(isUpdating)
                 }
                 
@@ -1699,7 +1699,7 @@ struct EditionNotesEditorView: View {
                     Button("Save") {
                         onSave(editionNotes)
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .disabled(isUpdating)
                 }
             }
@@ -1735,18 +1735,18 @@ struct PricingEditorView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 24) {
                     // Header section
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Listing Settings")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("Set the asking price for \"\(vinyl.title)\" or remove it from sale")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     }
                     
                     // List for sale toggle
@@ -1755,21 +1755,21 @@ struct PricingEditorView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("LIST FOR SALE")
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 Text(forSale ? "Listed" : "Not Listed")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             }
                             
                             Spacer()
                             
                             Toggle("", isOn: $forSale)
-                                .tint(Color.sonexAmber)
+                                .tint(Color.sonexAccent)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                     
@@ -1779,13 +1779,13 @@ struct PricingEditorView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("ASKING PRICE")
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 
                                 HStack(spacing: 8) {
                                     Text("$")
                                         .font(.title2)
                                         .fontWeight(.medium)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                     
                                     TextField("0.00", text: $priceText)
                                         .keyboardType(.decimalPad)
@@ -1797,13 +1797,13 @@ struct PricingEditorView: View {
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
-                            .background(Color.white.opacity(0.1))
+                            .background(Color.sonexMilk.opacity(0.1))
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             
                             if !priceText.isEmpty && !isValidPrice {
                                 Text("Please enter a valid price greater than $0")
                                     .font(.caption)
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(Color.sonexError)
                                     .padding(.horizontal, 16)
                             }
                         }
@@ -1821,7 +1821,7 @@ struct PricingEditorView: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 }
                 
                 ToolbarItem(placement: .confirmationAction) {
@@ -1830,7 +1830,7 @@ struct PricingEditorView: View {
                         onSave(price, forSale)
                         dismiss()
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .disabled(forSale && !isValidPrice)
                 }
             }

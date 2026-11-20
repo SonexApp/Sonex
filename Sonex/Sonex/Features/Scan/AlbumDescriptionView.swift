@@ -55,11 +55,11 @@ struct AlbumDescriptionView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(registrationData.title)
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .lineLimit(1)
                 Text(registrationData.artist)
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     .lineLimit(1)
             }
             Spacer()
@@ -73,7 +73,7 @@ struct AlbumDescriptionView: View {
             .frame(width: 56, height: 56)
             .overlay {
                 Image(systemName: "music.note")
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.4))
             }
     }
 
@@ -92,10 +92,10 @@ struct AlbumDescriptionView: View {
                         Text(fmt)
                             .font(.subheadline)
                             .fontWeight(.medium)
-                            .foregroundStyle(registrationData.format == fmt ? Color.sonexCharcoal : .white)
+                            .foregroundStyle(registrationData.format == fmt ? Color.sonexBackground : Color.sonexMilk)
                             .padding(.horizontal, 18)
                             .padding(.vertical, 8)
-                            .background(registrationData.format == fmt ? Color.sonexAmber : Color.sonexSurface)
+                            .background(registrationData.format == fmt ? Color.sonexAccent : Color.sonexSurface)
                             .clipShape(RoundedRectangle(cornerRadius: 20))
                     }
                 }
@@ -113,10 +113,10 @@ struct AlbumDescriptionView: View {
                         Text(size.displayName)
                             .font(.subheadline)
                             .fontWeight(.medium)
-                            .foregroundStyle(registrationData.vinylSize == size.rawValue ? Color.sonexCharcoal : .white)
+                            .foregroundStyle(registrationData.vinylSize == size.rawValue ? Color.sonexBackground : Color.sonexMilk)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
-                            .background(registrationData.vinylSize == size.rawValue ? Color.sonexAmber : Color.sonexSurface)
+                            .background(registrationData.vinylSize == size.rawValue ? Color.sonexAccent : Color.sonexSurface)
                             .clipShape(RoundedRectangle(cornerRadius: 20))
                     }
                 }
@@ -135,7 +135,7 @@ struct AlbumDescriptionView: View {
             HStack {
                 Text("Number of Discs")
                     .font(.subheadline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 Spacer()
                 HStack(spacing: 16) {
                     Button {
@@ -145,13 +145,13 @@ struct AlbumDescriptionView: View {
                     } label: {
                         Image(systemName: "minus.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(registrationData.discCount > 1 ? Color.sonexAmber : .white.opacity(0.3))
+                            .foregroundStyle(registrationData.discCount > 1 ? Color.sonexAccent : Color.sonexMilk.opacity(0.3))
                     }
                     .disabled(registrationData.discCount <= 1)
 
                     Text("\(registrationData.discCount)")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .frame(minWidth: 28)
                         .multilineTextAlignment(.center)
 
@@ -162,7 +162,7 @@ struct AlbumDescriptionView: View {
                     } label: {
                         Image(systemName: "plus.circle.fill")
                             .font(.title3)
-                            .foregroundStyle(Color.sonexAmber)
+                            .foregroundStyle(Color.sonexAccent)
                     }
                 }
             }
@@ -175,14 +175,14 @@ struct AlbumDescriptionView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Gatefold Sleeve")
                         .font(.subheadline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     Text("Opens like a book with inner artwork")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.45))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.45))
                 }
                 Spacer()
                 Toggle("", isOn: $registrationData.isGatefold)
-                    .toggleStyle(SwitchToggleStyle(tint: Color.sonexAmber))
+                    .toggleStyle(SwitchToggleStyle(tint: Color.sonexAccent))
                     .labelsHidden()
             }
             .padding(16)
@@ -194,14 +194,14 @@ struct AlbumDescriptionView: View {
                 Text("VINYL COLOR")
                     .font(.caption)
                     .fontWeight(.medium)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
 
                 TextField("e.g. Black, Translucent Red, Marble", text: $registrationData.vinylColor)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                     .background(Color.sonexSurface)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
 
@@ -210,14 +210,14 @@ struct AlbumDescriptionView: View {
                 Text("PRESSING NOTES (optional)")
                     .font(.caption)
                     .fontWeight(.medium)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
 
                 TextField("e.g. Splatter, Picture Disc, 180g", text: $registrationData.pressing)
                     .autocorrectionDisabled()
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
                     .background(Color.sonexSurface)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }
@@ -238,10 +238,10 @@ struct AlbumDescriptionView: View {
                         Text(edition.displayName.capitalized)
                             .font(.subheadline)
                             .fontWeight(.medium)
-                            .foregroundStyle(registrationData.releaseEdition == edition ? Color.sonexCharcoal : .white)
+                            .foregroundStyle(registrationData.releaseEdition == edition ? Color.sonexBackground : Color.sonexMilk)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 8)
-                            .background(registrationData.releaseEdition == edition ? Color.sonexAmber : Color.sonexSurface)
+                            .background(registrationData.releaseEdition == edition ? Color.sonexAccent : Color.sonexSurface)
                             .clipShape(RoundedRectangle(cornerRadius: 20))
                     }
                 }
@@ -252,14 +252,14 @@ struct AlbumDescriptionView: View {
                     Text("EDITION NOTES")
                         .font(.caption)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
 
                     TextField("Describe the edition…", text: $registrationData.editionNotes)
                         .autocorrectionDisabled()
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
                         .background(Color.sonexSurface)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
@@ -275,7 +275,7 @@ struct AlbumDescriptionView: View {
         Text(text)
             .font(.caption)
             .fontWeight(.bold)
-            .foregroundStyle(.white.opacity(0.55))
+            .foregroundStyle(Color.sonexMilk.opacity(0.55))
     }
 
     // MARK: - Bottom Bar
@@ -289,8 +289,8 @@ struct AlbumDescriptionView: View {
                     .fontWeight(.semibold)
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
-                    .foregroundStyle(Color.sonexCharcoal)
-                    .background(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexBackground)
+                    .background(Color.sonexAccent)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
 
@@ -300,12 +300,12 @@ struct AlbumDescriptionView: View {
                 Text("Back")
                     .font(.subheadline)
                     .fontWeight(.medium)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
             }
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)
-        .background(Color.sonexCharcoal)
+        .background(Color.sonexBackground)
     }
 }
 
@@ -364,7 +364,7 @@ private struct FlowLayout: Layout {
         return d
     }()
     ZStack {
-        Color.sonexCharcoal.ignoresSafeArea()
+        SonexBackdrop()
         AlbumDescriptionView(registrationData: sample)
     }
 }

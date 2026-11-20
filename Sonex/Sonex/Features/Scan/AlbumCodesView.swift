@@ -54,11 +54,11 @@ struct AlbumCodesView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(registrationData.title)
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .lineLimit(1)
                 Text(registrationData.artist)
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     .lineLimit(1)
             }
             Spacer()
@@ -72,7 +72,7 @@ struct AlbumCodesView: View {
             .frame(width: 56, height: 56)
             .overlay {
                 Image(systemName: "music.note")
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.4))
             }
     }
 
@@ -81,7 +81,7 @@ struct AlbumCodesView: View {
     private var instructionCard: some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: "info.circle.fill")
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
                 .font(.title3)
                 .padding(.top, 1)
 
@@ -89,11 +89,11 @@ struct AlbumCodesView: View {
                 Text("Where to find these codes")
                     .font(.subheadline)
                     .fontWeight(.semibold)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
 
                 Text("The catalog number is printed on the label and sleeve. Runout inscriptions are etched in the dead-wax area near the label on each side of the record. The barcode is on the back of the sleeve.")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.55))
             }
         }
         .padding(16)
@@ -115,7 +115,7 @@ struct AlbumCodesView: View {
                 keyboard: .default
             )
 
-            Divider().background(Color.white.opacity(0.1)).padding(.horizontal, 24)
+            Divider().background(Color.sonexMilk.opacity(0.1)).padding(.horizontal, 24)
 
             // Runout A
             codeField(
@@ -135,7 +135,7 @@ struct AlbumCodesView: View {
                 keyboard: .default
             )
 
-            Divider().background(Color.white.opacity(0.1)).padding(.horizontal, 24)
+            Divider().background(Color.sonexMilk.opacity(0.1)).padding(.horizontal, 24)
 
             // Barcode
             codeField(
@@ -159,7 +159,7 @@ struct AlbumCodesView: View {
             Text(label)
                 .font(.caption)
                 .fontWeight(.medium)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
 
             TextField(placeholder, text: text)
                 .focused($focusedField, equals: field)
@@ -168,12 +168,12 @@ struct AlbumCodesView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .background(Color.sonexSurface)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
                 .overlay(
                     RoundedRectangle(cornerRadius: 8)
                         .strokeBorder(
-                            focusedField == field ? Color.sonexAmber.opacity(0.7) : Color.clear,
+                            focusedField == field ? Color.sonexAccent.opacity(0.7) : Color.clear,
                             lineWidth: 1.5
                         )
                 )
@@ -193,8 +193,8 @@ struct AlbumCodesView: View {
                     .fontWeight(.semibold)
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
-                    .foregroundStyle(Color.sonexCharcoal)
-                    .background(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexBackground)
+                    .background(Color.sonexAccent)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
             }
 
@@ -205,12 +205,12 @@ struct AlbumCodesView: View {
                 Text("Back")
                     .font(.subheadline)
                     .fontWeight(.medium)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
             }
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 16)
-        .background(Color.sonexCharcoal)
+        .background(Color.sonexBackground)
     }
 }
 
@@ -223,7 +223,7 @@ struct AlbumCodesView: View {
         return d
     }()
     ZStack {
-        Color.sonexCharcoal.ignoresSafeArea()
+        SonexBackdrop()
         AlbumCodesView(registrationData: sample)
     }
 }

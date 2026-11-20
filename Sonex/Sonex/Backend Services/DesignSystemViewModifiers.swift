@@ -113,13 +113,13 @@ private struct FloatingKeyboardDismissButton: View {
         Button(action: dismissKeyboard) {
             Image(systemName: "chevron.down")
                 .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
                 .padding(.horizontal, 20)
                 .padding(.vertical, 10)
                 .background(.ultraThinMaterial, in: Capsule())
                 .overlay {
                     Capsule()
-                        .strokeBorder(Color.white.opacity(0.12), lineWidth: 0.5)
+                        .strokeBorder(Color.sonexMilk.opacity(0.12), lineWidth: 0.5)
                 }
                 // Subtle upward shadow so the pill reads against any background.
                 .shadow(color: .black.opacity(0.35), radius: 8, x: 0, y: 4)
@@ -186,12 +186,12 @@ public extension View {
         self
             .padding(14)
             .background(Color.sonexSurface)
-            .foregroundStyle(Color.white)
-            .tint(Color.sonexAmber)
+            .foregroundStyle(Color.sonexMilk)
+            .tint(Color.sonexAccent)
             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay {
                 RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
+                    .strokeBorder(Color.sonexMilk.opacity(0.08), lineWidth: 0.5)
             }
     }
 }

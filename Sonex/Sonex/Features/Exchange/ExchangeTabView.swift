@@ -98,7 +98,7 @@ struct ExchangeTabView: View {
     var body: some View {
         NavigationStack(path: $navigationPath) {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
 
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
@@ -196,7 +196,7 @@ struct ExchangeTabView: View {
                     .buttonStyle(.plain)
 
                     Divider()
-                        .background(Color.white.opacity(0.08))
+                        .background(Color.sonexMilk.opacity(0.08))
                         .padding(.leading, 72)
                 }
             }
@@ -216,12 +216,12 @@ struct ExchangeTabView: View {
         } label: {
             ZStack {
                 Circle()
-                    .fill(Color.sonexAmber)
+                    .fill(Color.sonexAccent)
                     .frame(width: 56, height: 56)
-                    .shadow(color: Color.sonexAmber.opacity(0.45), radius: 12, y: 4)
+                    .shadow(color: Color.sonexAccent.opacity(0.45), radius: 12, y: 4)
                 Image(systemName: "arrow.triangle.swap")
                     .font(.system(size: 22, weight: .semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Color.sonexEspresso)
             }
         }
         .accessibilityLabel("Quick Swap")
@@ -233,33 +233,34 @@ struct ExchangeTabView: View {
         HStack(spacing: 8) {
             Text(title)
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.55))
+                .foregroundStyle(Color.sonexMilk.opacity(0.55))
                 .textCase(.uppercase)
                 .tracking(0.6)
 
             if let badge, badge > 0 {
                 Text("\(badge)")
                     .font(.system(size: 11, weight: .bold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Color.sonexEspresso)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.sonexAmber, in: Capsule())
+                    .background(Color.sonexAccent, in: Capsule())
             }
 
             Spacer()
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 10)
-        .background(Color.sonexCharcoal)
+        // Pinned header: translucent so the backdrop glow shows through.
+        .background(.ultraThinMaterial.opacity(0.6))
     }
 
     private func loadingRow(label: String) -> some View {
         HStack(spacing: 12) {
             ProgressView()
-                .tint(Color.sonexAmber)
+                .tint(Color.sonexAccent)
             Text(label)
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
@@ -270,10 +271,10 @@ struct ExchangeTabView: View {
         VStack(spacing: 10) {
             Image(systemName: icon)
                 .font(.system(size: 28))
-                .foregroundStyle(.white.opacity(0.2))
+                .foregroundStyle(Color.sonexMilk.opacity(0.2))
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.35))
+                .foregroundStyle(Color.sonexMilk.opacity(0.35))
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -302,11 +303,11 @@ private struct ActiveExchangeRow: View {
             VStack(alignment: .leading, spacing: 4) {
                 Text(counterpartyName)
                     .font(.system(size: 15, weight: unread > 0 ? .bold : .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
 
                 Text(subtitleText)
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
                     .lineLimit(1)
             }
 
@@ -319,7 +320,7 @@ private struct ActiveExchangeRow: View {
                 if isMyTurn {
                     Text("Your turn")
                         .font(.system(size: 10, weight: .medium))
-                        .foregroundStyle(Color.sonexAmber)
+                        .foregroundStyle(Color.sonexAccent)
                 }
             }
 
@@ -327,7 +328,7 @@ private struct ActiveExchangeRow: View {
 
             Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.25))
+                .foregroundStyle(Color.sonexMilk.opacity(0.25))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -341,7 +342,7 @@ private struct ActiveExchangeRow: View {
             .overlay {
                 Text(initials)
                     .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Color.sonexEspresso)
             }
     }
 
@@ -390,20 +391,24 @@ struct ExchangeStatusPill: View {
 
     private var background: Color {
         switch status {
-        case .offer:     return Color.sonexAmber.opacity(0.20)
-        case .counter:   return Color.blue.opacity(0.25)
-        case .accepted:  return Color.green.opacity(0.25)
-        case .completed: return Color.green.opacity(0.55)
-        case .rejected, .cancelled: return Color.red.opacity(0.20)
+        // Retro status pills: Neon offer, mustard counter, Wine accepted,
+        // Olive completed, Spicy declined.
+        case .offer:     return Color.sonexAccent.opacity(0.18)
+        case .counter:   return Color.sonexWarning.opacity(0.22)
+        case .accepted:  return Color.sonexWine
+        case .completed: return Color.sonexOlive
+        case .rejected, .cancelled: return Color.sonexError.opacity(0.20)
         }
     }
 
     private var foreground: Color {
         switch status {
-        case .offer:     return Color.sonexAmber
-        case .accepted, .completed: return Color.green
-        case .rejected, .cancelled: return Color.red.opacity(0.8)
-        default:         return Color.white.opacity(0.7)
+        case .offer:     return Color.sonexAccent
+        case .counter:   return Color.sonexWarning
+        case .accepted:  return Color.sonexAccent
+        case .completed: return Color.sonexMilk
+        case .rejected, .cancelled: return Color.sonexError
+        default:         return Color.sonexMilk.opacity(0.7)
         }
     }
 }
@@ -416,19 +421,19 @@ private struct QuickSwapPlaceholderSheet: View {
 
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             VStack(spacing: 16) {
                 Image(systemName: "arrow.triangle.swap")
                     .font(.system(size: 40))
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                 Text("Quick Swap")
                     .font(.title2.bold())
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 Text("§5.6 — coming next")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.4))
                 Button("Dismiss") { dismiss() }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .padding(.top, 8)
             }
         }

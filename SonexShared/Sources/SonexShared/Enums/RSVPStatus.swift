@@ -40,11 +40,11 @@ extension RSVPStatus {
     public var color: Color {
         switch self {
         case .interested:
-            return .blue
+            return RetroPalette.gold
         case .going:
-            return .green
+            return RetroPalette.neon
         case .notGoing:
-            return .red
+            return RetroPalette.alert
         }
     }
 }

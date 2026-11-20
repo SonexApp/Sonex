@@ -17,32 +17,32 @@ struct SettingsMenuView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 ScrollView {
                     VStack(spacing: 12) {
-                        SettingsRow(icon: "doc.text.fill", title: "Terms of Service", tint: .sonexAmber, external: true) {
+                        SettingsRow(icon: "doc.text.fill", title: "Terms of Service", tint: .sonexAccent, external: true) {
                             openURL(SonexLinks.termsURL)
                         }
-                        SettingsRow(icon: "hand.raised.fill", title: "Privacy Policy", tint: .sonexAmber, external: true) {
+                        SettingsRow(icon: "hand.raised.fill", title: "Privacy Policy", tint: .sonexAccent, external: true) {
                             openURL(SonexLinks.privacyURL)
                         }
-                        SettingsRow(icon: "envelope.fill", title: "Contact Support", tint: .sonexAmber, external: true) {
+                        SettingsRow(icon: "envelope.fill", title: "Contact Support", tint: .sonexAccent, external: true) {
                             openURL(SonexLinks.supportMailURL)
                         }
                         NavigationLink {
                             BlockedUsersView()
                         } label: {
-                            SettingsRowLabel(icon: "nosign", title: "Blocked Users", tint: .orange, external: false)
+                            SettingsRowLabel(icon: "nosign", title: "Blocked Users", tint: Color.sonexWarning, external: false)
                         }
 
-                        Divider().background(Color.white.opacity(0.1)).padding(.vertical, 8)
+                        Divider().background(Color.sonexMilk.opacity(0.1)).padding(.vertical, 8)
 
-                        SettingsRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign Out", tint: .orange, external: false,
+                        SettingsRow(icon: "rectangle.portrait.and.arrow.right", title: "Sign Out", tint: Color.sonexWarning, external: false,
                                     action: onSignOut)
                         NavigationLink {
                             DeleteAccountView()
                         } label: {
-                            SettingsRowLabel(icon: "trash.fill", title: "Delete Account", tint: .red, external: false)
+                            SettingsRowLabel(icon: "trash.fill", title: "Delete Account", tint: Color.sonexError, external: false)
                         }
                     }
                     .padding(.horizontal, 24)
@@ -83,11 +83,11 @@ private struct SettingsRowLabel: View {
                 .frame(width: 24)
             Text(title)
                 .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
             Spacer()
             Image(systemName: external ? "arrow.up.right" : "chevron.right")
                 .font(.system(size: 14))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
         }
         .padding(16)
         .background(Color.sonexSurface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -105,24 +105,24 @@ struct BlockedUsersView: View {
 
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             if isLoading {
-                ProgressView().tint(.white)
+                ProgressView().tint(Color.sonexMilk)
             } else if users.isEmpty {
                 ContentUnavailableView("No blocked users", systemImage: "nosign",
                                        description: Text("People you block can't follow you, message you or make offers, and you won't see each other's posts."))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
             } else {
                 List(users) { user in
                     HStack {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(user.displayName ?? user.username).foregroundStyle(.white)
-                            Text("@\(user.username)").font(.caption).foregroundStyle(.white.opacity(0.6))
+                            Text(user.displayName ?? user.username).foregroundStyle(Color.sonexMilk)
+                            Text("@\(user.username)").font(.caption).foregroundStyle(Color.sonexMilk.opacity(0.6))
                         }
                         Spacer()
                         Button("Unblock") { Task { await unblock(user) } }
                             .buttonStyle(.bordered)
-                            .tint(Color.sonexAmber)
+                            .tint(Color.sonexAccent)
                     }
                     .listRowBackground(Color.sonexSurface)
                 }
@@ -164,15 +164,15 @@ struct DeleteAccountView: View {
 
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     Text("Delete your account")
                         .font(.title2.weight(.semibold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
 
                     Text("This permanently deletes, and can't be undone:")
-                        .foregroundStyle(.white.opacity(0.8))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.8))
                     VStack(alignment: .leading, spacing: 8) {
                         bullet("Your profile, records, crates and wishlist")
                         bullet("Your Discover posts and RSVPs")
@@ -181,11 +181,11 @@ struct DeleteAccountView: View {
                     }
                     Text("Completed exchanges stay in the other person's history, without your name.")
                         .font(.footnote)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
 
                     Text("Type DELETE to confirm")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .padding(.top, 8)
                     TextField("DELETE", text: $confirmation)
                         .sonexFieldStyle()
@@ -196,13 +196,13 @@ struct DeleteAccountView: View {
                         Task { await delete() }
                     } label: {
                         Group {
-                            if isDeleting { ProgressView().tint(.white) } else { Text("Delete My Account") }
+                            if isDeleting { ProgressView().tint(Color.sonexMilk) } else { Text("Delete My Account") }
                         }
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .frame(maxWidth: .infinity)
                         .padding()
-                        .background(isConfirmed ? Color.red : Color.red.opacity(0.35),
+                        .background(isConfirmed ? Color.sonexError : Color.sonexError.opacity(0.35),
                                     in: RoundedRectangle(cornerRadius: 12))
                     }
                     .disabled(!isConfirmed || isDeleting)
@@ -217,7 +217,7 @@ struct DeleteAccountView: View {
     }
 
     private func bullet(_ text: String) -> some View {
-        Label(text, systemImage: "minus").foregroundStyle(.white.opacity(0.85)).font(.subheadline)
+        Label(text, systemImage: "minus").foregroundStyle(Color.sonexMilk.opacity(0.85)).font(.subheadline)
     }
 
     private func delete() async {

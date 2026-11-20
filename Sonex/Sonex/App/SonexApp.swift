@@ -17,6 +17,10 @@ struct SonexApp: App {
     @State private var nfcManager = NFCManager()
     @State private var backgroundNFCManager = BackgroundNFCManager.shared
 
+    init() {
+        SonexTheme.applyUIKitAppearance() // dark modern-retro palette for UIKit chrome
+    }
+
     var body: some Scene {
         WindowGroup {
             Group {
@@ -30,7 +34,9 @@ struct SonexApp: App {
             .environment(router)
             .environment(nfcManager)
             .preferredColorScheme(.dark)
-            .tint(Color.sonexAmber)
+            .tint(Color.sonexAccent)
+            // Text with no explicit color is Milk, not system white.
+            .foregroundStyle(Color.sonexMilk)
             .onOpenURL { url in
                 print("🚀 App-level URL handler called with: \(url)")
                 // Handle background NFC launches at the app level

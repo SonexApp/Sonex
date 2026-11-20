@@ -85,10 +85,10 @@ struct UnreadBadge: View {
         if count > 0 {
             Text(count > 99 ? "99+" : "\(count)")
                 .font(.caption2.weight(.bold))
-                .foregroundStyle(Color.sonexCharcoal)
+                .foregroundStyle(Color.sonexMilk)
                 .padding(.horizontal, 6)
                 .frame(minWidth: 20, minHeight: 20)
-                .background(Color.sonexAmber, in: Capsule())
+                .background(Color.sonexSecondary, in: Capsule())
                 .accessibilityLabel("\(count) unread")
         }
     }

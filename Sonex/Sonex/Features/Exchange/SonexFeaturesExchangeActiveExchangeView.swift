@@ -279,11 +279,11 @@ struct ActiveExchangeView: View {
 
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
 
             if vm.isLoading {
                 ProgressView()
-                    .tint(Color.sonexAmber)
+                    .tint(Color.sonexAccent)
             } else {
                 VStack(spacing: 0) {
                     ScrollViewReader { proxy in
@@ -425,7 +425,7 @@ struct ActiveExchangeView: View {
                 // Swap icon bridge
                 Image(systemName: "arrow.left.arrow.right")
                     .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     .frame(width: 36)
 
                 // Current user (always on the right)
@@ -439,7 +439,7 @@ struct ActiveExchangeView: View {
             }
         }
         .padding(16)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color.sonexMilk.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func partyCard(
@@ -457,29 +457,29 @@ struct ActiveExchangeView: View {
                 .overlay {
                     Text(avatarInitials(for: user))
                         .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(.black)
+                        .foregroundStyle(Color.sonexEspresso)
                 }
 
             // Name + role badge
             VStack(spacing: 4) {
                 Text(user.map { $0.displayName ?? $0.username } ?? "…")
                     .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .lineLimit(1)
                 Text("@\(user?.username ?? "…")")
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
                     .lineLimit(1)
                 // Role pill
                 Text(role)
                     .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(role == "Buyer" ? Color.sonexAmber : .white.opacity(0.7))
+                    .foregroundStyle(role == "Buyer" ? Color.sonexAccent : Color.sonexMilk.opacity(0.7))
                     .padding(.horizontal, 8)
                     .padding(.vertical, 3)
                     .background(
                         role == "Buyer"
-                            ? Color.sonexAmber.opacity(0.18)
-                            : Color.white.opacity(0.10),
+                            ? Color.sonexAccent.opacity(0.18)
+                            : Color.sonexMilk.opacity(0.10),
                         in: Capsule()
                     )
             }
@@ -495,7 +495,7 @@ struct ActiveExchangeView: View {
             } else {
                 ProgressView()
                     .scaleEffect(0.6)
-                    .tint(Color.sonexAmber)
+                    .tint(Color.sonexAccent)
             }
         }
         .frame(maxWidth: .infinity)
@@ -508,10 +508,10 @@ struct ActiveExchangeView: View {
             Text("\(value)")
                 .font(.system(size: 10, weight: .semibold))
         }
-        .foregroundStyle(.white.opacity(0.75))
+        .foregroundStyle(Color.sonexMilk.opacity(0.75))
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .background(Color.white.opacity(0.10), in: Capsule())
+        .background(Color.sonexMilk.opacity(0.10), in: Capsule())
         .accessibilityLabel("\(value) \(label)")
     }
 
@@ -543,7 +543,7 @@ struct ActiveExchangeView: View {
 
             Image(systemName: "arrow.triangle.swap")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Color.sonexMilk.opacity(0.4))
                 .padding(.top, 28)
 
             // ── Right panel (current user's side) ─────────────────────────
@@ -560,14 +560,14 @@ struct ActiveExchangeView: View {
             }
         }
         .padding(14)
-        .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(Color.sonexMilk.opacity(0.05), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func vinylPanel(entry: VinylEntry?, placeholder: String) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             // Cover art area
             RoundedRectangle(cornerRadius: 8, style: .continuous)
-                .fill(Color.white.opacity(0.08))
+                .fill(Color.sonexMilk.opacity(0.08))
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
                     if let entry, let urlString = entry.coverArtUrl, !urlString.isEmpty {
@@ -589,16 +589,16 @@ struct ActiveExchangeView: View {
             if let entry {
                 Text(entry.title)
                     .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .lineLimit(2)
                 Text(entry.artist)
                     .font(.system(size: 11))
-                    .foregroundStyle(.white.opacity(0.55))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.55))
                     .lineLimit(1)
             } else {
                 Text(placeholder)
                     .font(.system(size: 12))
-                    .foregroundStyle(.white.opacity(0.3))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.3))
                     .italic()
             }
         }
@@ -608,7 +608,7 @@ struct ActiveExchangeView: View {
     private var vinylPlaceholderIcon: some View {
         Image(systemName: "opticaldisc")
             .font(.system(size: 28))
-            .foregroundStyle(.white.opacity(0.15))
+            .foregroundStyle(Color.sonexMilk.opacity(0.15))
     }
 
     private func cashChip(amount: Double, isSupplement: Bool) -> some View {
@@ -620,10 +620,10 @@ struct ActiveExchangeView: View {
                  : "$\(Int(amount)) cash offer")  // buyer has no trade record — cash-only
                 .font(.system(size: 11, weight: .semibold))
         }
-        .foregroundStyle(Color.sonexAmber)
+        .foregroundStyle(Color.sonexAccent)
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
-        .background(Color.sonexAmber.opacity(0.15), in: Capsule())
+        .background(Color.sonexAccent.opacity(0.15), in: Capsule())
     }
 
     // MARK: - Action Row
@@ -652,7 +652,7 @@ struct ActiveExchangeView: View {
                 } else {
                     Text("At the meetup, the buyer marks this complete once they have the record.")
                         .font(.system(size: 13))
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 RejectButton { vm.showingRejectConfirmation = true }
@@ -669,14 +669,14 @@ struct ActiveExchangeView: View {
         VStack(alignment: .leading, spacing: 10) {
             Text("Thread")
                 .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Color.sonexMilk.opacity(0.4))
                 .textCase(.uppercase)
                 .tracking(0.5)
 
             if vm.messages.isEmpty {
                 Text("No messages yet.")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.3))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.3))
                     .frame(maxWidth: .infinity, alignment: .center)
                     .padding(.vertical, 24)
             } else {
@@ -699,11 +699,11 @@ struct ActiveExchangeView: View {
             TextField("Message…", text: $vm.messageBody, axis: .vertical)
                 .lineLimit(1...4)
                 .font(.system(size: 15))
-                .foregroundStyle(.white)
-                .tint(Color.sonexAmber)
+                .foregroundStyle(Color.sonexMilk)
+                .tint(Color.sonexAccent)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+                .background(Color.sonexMilk.opacity(0.08), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
 
             Button {
                 Task { await vm.sendMessage() }
@@ -712,8 +712,8 @@ struct ActiveExchangeView: View {
                     .font(.system(size: 32))
                     .foregroundStyle(
                         vm.messageBody.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                            ? Color.white.opacity(0.2)
-                            : Color.sonexAmber
+                            ? Color.sonexMilk.opacity(0.2)
+                            : Color.sonexAccent
                     )
             }
             .disabled(
@@ -724,7 +724,7 @@ struct ActiveExchangeView: View {
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
         .background(
-            Color.sonexCharcoal
+            Color.sonexBackground
                 .shadow(.drop(color: .black.opacity(0.3), radius: 8, y: -2))
         )
     }
@@ -764,11 +764,11 @@ private struct MessageBubble: View {
     private var systemPill: some View {
         Text(message.body ?? "")
             .font(.system(size: 12))
-            .foregroundStyle(.white.opacity(0.5))
+            .foregroundStyle(Color.sonexMilk.opacity(0.5))
             .multilineTextAlignment(.center)
             .padding(.horizontal, 14)
             .padding(.vertical, 6)
-            .background(Color.white.opacity(0.08), in: Capsule())
+            .background(Color.sonexMilk.opacity(0.08), in: Capsule())
             .frame(maxWidth: .infinity, alignment: .center)
     }
 
@@ -779,11 +779,11 @@ private struct MessageBubble: View {
 
             Text(message.body ?? "")
                 .font(.system(size: 14))
-                .foregroundStyle(isMe ? Color.sonexTextOnAmber : Color.sonexTextPrimary)
+                .foregroundStyle(isMe ? Color.sonexTextOnAccent : Color.sonexTextPrimary)
                 .padding(.horizontal, 13)
                 .padding(.vertical, 9)
                 .background(
-                    isMe ? Color.sonexAmber : Color.sonexSurfaceElevated,
+                    isMe ? Color.sonexAccent : Color.sonexSurfaceElevated,
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous)
                 )
 
@@ -805,11 +805,11 @@ private struct WaitingLabel: View {
     var body: some View {
         HStack(spacing: 8) {
             ProgressView()
-                .tint(Color.white.opacity(0.5))
+                .tint(Color.sonexMilk.opacity(0.5))
                 .scaleEffect(0.8)
             Text("Waiting for counterparty…")
                 .font(.system(size: 14))
-                .foregroundStyle(.white.opacity(0.5))
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
         }
         .frame(maxWidth: .infinity, alignment: .center)
         .padding(.vertical, 12)
@@ -822,10 +822,10 @@ private struct CounterButton: View {
         Button(action: action) {
             Label("Counter", systemImage: "arrow.2.squarepath")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.sonexMilk.opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 }
@@ -836,10 +836,10 @@ private struct AcceptButton: View {
         Button(action: action) {
             Label("Accept", systemImage: "checkmark")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.black)
+                .foregroundStyle(Color.sonexEspresso)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.green, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.sonexSuccess, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .frame(maxWidth: .infinity)
     }
@@ -851,10 +851,10 @@ private struct RejectButton: View {
         Button(action: action) {
             Label("Decline", systemImage: "xmark")
                 .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.8))
+                .foregroundStyle(Color.sonexMilk.opacity(0.8))
                 .padding(.horizontal, 14)
                 .padding(.vertical, 10)
-                .background(Color.red.opacity(0.25), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .background(Color.sonexError.opacity(0.25), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
     }
 }
@@ -865,10 +865,10 @@ private struct CompleteButton: View {
         Button(action: action) {
             Label("Complete Exchange", systemImage: "arrow.triangle.swap")
                 .font(.system(size: 14, weight: .semibold))
-                .foregroundStyle(.black)
+                .foregroundStyle(Color.sonexEspresso)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 12)
-                .background(Color.sonexAmber, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                .background(Color.sonexAccent, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         }
         .frame(maxWidth: .infinity)
     }
@@ -880,15 +880,15 @@ struct CompletedExchangeView: View {
     let exchange: Exchange
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             VStack(spacing: 16) {
                 Image(systemName: "checkmark.circle.fill")
                     .font(.system(size: 52))
-                    .foregroundStyle(Color.green)
+                    .foregroundStyle(Color.sonexSuccess)
                 Text("Swap Complete!")
-                    .font(.title2.bold()).foregroundStyle(.white)
+                    .font(.title2.bold()).foregroundStyle(Color.sonexMilk)
                 Text("Your new record is in your Unsorted crate.")
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.6))
+                    .font(.subheadline).foregroundStyle(Color.sonexMilk.opacity(0.6))
             }
         }
         .navigationTitle("Completed")

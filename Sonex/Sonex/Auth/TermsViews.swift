@@ -21,15 +21,15 @@ struct TermsConsentRow: View {
             } label: {
                 Image(systemName: isAccepted ? "checkmark.square.fill" : "square")
                     .font(.title3)
-                    .foregroundStyle(isAccepted ? Color.sonexAmber : .white.opacity(0.6))
+                    .foregroundStyle(isAccepted ? Color.sonexAccent : Color.sonexMilk.opacity(0.6))
             }
             .accessibilityLabel("Agree to the Terms of Service and Privacy Policy")
             .accessibilityValue(isAccepted ? "Checked" : "Not checked")
 
             Text("I agree to the [Terms of Service](\(SonexLinks.termsURL.absoluteString)) and [Privacy Policy](\(SonexLinks.privacyURL.absoluteString)).")
                 .font(.footnote)
-                .foregroundStyle(.white.opacity(0.75))
-                .tint(Color.sonexAmber)
+                .foregroundStyle(Color.sonexMilk.opacity(0.75))
+                .tint(Color.sonexAccent)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -48,18 +48,18 @@ struct TermsAcceptanceView: View {
 
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             VStack(spacing: 24) {
                 Spacer()
                 Image(systemName: "doc.text.fill")
                     .font(.system(size: 44))
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                 Text("Terms & Privacy")
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 Text("To keep using Sonex, please review and accept our Terms of Service and Privacy Policy.")
                     .font(.body)
-                    .foregroundStyle(.white.opacity(0.75))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.75))
                     .multilineTextAlignment(.center)
 
                 TermsConsentRow(isAccepted: $isAccepted)
@@ -68,13 +68,13 @@ struct TermsAcceptanceView: View {
                     Task { await accept() }
                 } label: {
                     Group {
-                        if isSaving { ProgressView().tint(.black) } else { Text("Continue") }
+                        if isSaving { ProgressView().tint(Color.sonexEspresso) } else { Text("Continue") }
                     }
                     .font(.headline)
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Color.sonexEspresso)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(isAccepted ? Color.sonexAmber : Color.sonexAmber.opacity(0.4),
+                    .background(isAccepted ? Color.sonexAccent : Color.sonexAccent.opacity(0.4),
                                 in: RoundedRectangle(cornerRadius: 12))
                 }
                 .disabled(!isAccepted || isSaving)
@@ -82,7 +82,7 @@ struct TermsAcceptanceView: View {
                 Button("Sign Out") {
                     Task { try? await db.signOutFromApp() }
                 }
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
                 Spacer()
             }
             .padding(.horizontal, 32)

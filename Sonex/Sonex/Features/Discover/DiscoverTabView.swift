@@ -410,13 +410,13 @@ struct DiscoverPostMarker: View {
                     .frame(width: 36, height: 36)
                     .overlay(
                         Circle()
-                            .stroke(.white.opacity(0.9), lineWidth: 2)
+                            .stroke(Color.sonexMilk.opacity(0.9), lineWidth: 2)
                     )
                     .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
                 
                 Image(systemName: post.type.icon)
                     .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(.white)
+                    .foregroundColor(Color.sonexMilk)
             }
         }
         .buttonStyle(.plain)
@@ -507,7 +507,7 @@ struct DiscoverPostDetailView: View {
                 }
                 .padding()
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color.sonexBackground)
             .navigationTitle("Discover Post")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -605,7 +605,7 @@ struct DiscoverPostDetailView: View {
                 .overlay(
                     Image(systemName: post.type.icon)
                         .font(.system(size: 28, weight: .bold))
-                        .foregroundColor(.white)
+                        .foregroundColor(Color.sonexMilk)
                 )
                 .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
             
@@ -616,18 +616,18 @@ struct DiscoverPostDetailView: View {
                 
                 Text(post.type.displayName)
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
                 
                 if post.type.showsAuthor, let authorName {
                     NavigationLink(destination: UserDetailsView(userId: post.authorId ?? "")) {
                         HStack(spacing: 4) {
                             Text("by \(authorName)")
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color.sonexTextSecondary)
                             
                             Image(systemName: "chevron.right")
                                 .font(.caption2)
-                                .foregroundColor(.secondary.opacity(0.6))
+                                .foregroundColor(Color.sonexTextSecondary.opacity(0.6))
                         }
                     }
                     .buttonStyle(PlainButtonStyle())
@@ -646,7 +646,7 @@ struct DiscoverPostDetailView: View {
                 .font(.headline)
             Text(description)
                 .font(.body)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color.sonexTextSecondary)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
@@ -677,12 +677,12 @@ struct DiscoverPostDetailView: View {
             if let address = visibleAddress {
                 Label(address, systemImage: "location")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
                     .textSelection(.enabled)
             } else if post.type.hasHiddenAddress {
                 Label(hiddenAddressNote, systemImage: "location")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             }
 
             if canOpenInMaps {
@@ -713,7 +713,7 @@ struct DiscoverPostDetailView: View {
             if hasReportedClosed {
                 Label("You reported this place as closed. Thanks!", systemImage: "checkmark.circle")
                     .font(.footnote)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             } else {
                 Button(role: .destructive) {
                     showingReportClosedConfirm = true
@@ -775,7 +775,7 @@ struct DiscoverPostDetailView: View {
                             .scaleEffect(0.8)
                         Text("Loading record...")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                     }
                     .frame(height: 80)
                     .frame(maxWidth: .infinity)
@@ -807,7 +807,7 @@ struct DiscoverPostDetailView: View {
                             .scaleEffect(0.8)
                         Text("Loading crate...")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                     }
                     .frame(height: 80)
                     .frame(maxWidth: .infinity)
@@ -834,7 +834,7 @@ struct DiscoverPostDetailView: View {
                     Text(rsvpSummary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(.secondary.opacity(0.2))
+                        .background(Color.sonexTextSecondary.opacity(0.2))
                         .clipShape(RoundedRectangle(cornerRadius: 4))
                         .font(.caption)
                         .fontWeight(.medium)
@@ -855,10 +855,10 @@ struct DiscoverPostDetailView: View {
                 }
                 .font(.body)
                 .fontWeight(.medium)
-                .foregroundColor(.white)
+                .foregroundColor(Color.sonexMilk)
                 .frame(maxWidth: .infinity)
                 .padding()
-                .background(userRSVP?.status.color ?? .blue)
+                .background(userRSVP?.status.color ?? Color.sonexAccent)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             }
             .disabled(isLoadingRSVP)
@@ -877,12 +877,12 @@ struct DiscoverPostDetailView: View {
                     .font(.headline)
                 Label(DiscoverPost.eventDate(start), systemImage: "calendar")
                     .font(.subheadline)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
                 if let end = post.endDate {
                     Label(end > Date() ? "Until \(DiscoverPost.eventDate(end))" : "Ended",
                           systemImage: end > Date() ? "clock" : "calendar.badge.checkmark")
                         .font(.subheadline)
-                        .foregroundColor(end > Date() ? .secondary : .red)
+                        .foregroundColor(end > Date() ? Color.sonexTextSecondary : Color.sonexError)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -895,10 +895,10 @@ struct DiscoverPostDetailView: View {
                 Label(end > Date() ? end.formatted(.relative(presentation: .named)) : "Expired",
                       systemImage: end > Date() ? "clock" : "clock.badge.xmark")
                     .font(.subheadline)
-                    .foregroundColor(end > Date() ? .secondary : .red)
+                    .foregroundColor(end > Date() ? Color.sonexTextSecondary : Color.sonexError)
                 Text("Only you can see this")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
@@ -1133,15 +1133,15 @@ struct RecordPreviewCard: View {
                             .aspectRatio(1, contentMode: .fill)
                     case .failure(_), .empty:
                         Rectangle()
-                            .fill(Color(.systemGray5))
+                            .fill(Color.sonexSurfaceElevated)
                             .overlay(
                                 Image(systemName: "music.note")
                                     .font(.title2)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color.sonexTextSecondary)
                             )
                     @unknown default:
                         Rectangle()
-                            .fill(Color(.systemGray5))
+                            .fill(Color.sonexSurfaceElevated)
                     }
                 }
                 .frame(width: 60, height: 60)
@@ -1155,13 +1155,13 @@ struct RecordPreviewCard: View {
                     
                     Text(record.artist)
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color.sonexTextSecondary)
                         .lineLimit(1)
                     
                     if let year = record.year {
                         Text(String(year)) // not "2,021" (BUG-37)
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                     }
                 }
                 
@@ -1169,7 +1169,7 @@ struct RecordPreviewCard: View {
                 
                 Image(systemName: "chevron.right")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             }
             .padding()
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -1197,15 +1197,15 @@ struct RecordDetailView: View {
                                     .aspectRatio(1, contentMode: .fill)
                             case .failure(_), .empty:
                                 Rectangle()
-                                    .fill(Color(.systemGray5))
+                                    .fill(Color.sonexSurfaceElevated)
                                     .overlay(
                                         Image(systemName: "music.note")
                                             .font(.largeTitle)
-                                            .foregroundColor(.secondary)
+                                            .foregroundColor(Color.sonexTextSecondary)
                                     )
                             @unknown default:
                                 Rectangle()
-                                    .fill(Color(.systemGray5))
+                                    .fill(Color.sonexSurfaceElevated)
                             }
                         }
                         .frame(width: 150, height: 150)
@@ -1219,18 +1219,18 @@ struct RecordDetailView: View {
                             
                             Text(record.artist)
                                 .font(.title3)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color.sonexTextSecondary)
                             
                             if let label = record.label {
                                 Text(label)
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color.sonexTextSecondary)
                             }
                             
                             if let year = record.year {
                                 Text(String(year)) // not "2,021" (BUG-37)
                                     .font(.subheadline)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color.sonexTextSecondary)
                             }
                         }
                         
@@ -1250,7 +1250,7 @@ struct RecordDetailView: View {
                 }
                 .padding()
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color.sonexBackground)
             .navigationTitle("Record Details")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1268,7 +1268,7 @@ struct RecordDetailView: View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title)
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color.sonexTextSecondary)
                 .textCase(.uppercase)
             Text(value)
                 .font(.body)
@@ -1294,7 +1294,7 @@ struct CratePreviewCard: View {
                     } else {
                         Image(systemName: "archivebox.fill")
                             .font(.system(size: 28))
-                            .foregroundColor(.orange)
+                            .foregroundColor(Color.sonexWarning)
                     }
                 }
                 .frame(width: 60, height: 60)
@@ -1307,14 +1307,14 @@ struct CratePreviewCard: View {
                     
                     Text("\(crate.recordCount) records")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color.sonexTextSecondary)
                 }
                 
                 Spacer()
                 
                 Image(systemName: "chevron.right")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             }
             .padding()
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -1352,7 +1352,7 @@ struct RSVPView: View {
                         
                         Text(post.title ?? "Event")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                     }
                     
                     // RSVP Options
@@ -1376,7 +1376,7 @@ struct RSVPView: View {
                                     await removeRSVP()
                                 }
                             }
-                            .foregroundColor(.red)
+                            .foregroundColor(Color.sonexError)
                             .frame(maxWidth: .infinity)
                             .padding()
                             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
@@ -1391,15 +1391,15 @@ struct RSVPView: View {
                             HStack {
                                 if isSubmitting {
                                     ProgressView()
-                                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                        .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
                                         .scaleEffect(0.8)
                                 }
                                 Text(currentRSVP == nil ? "Submit RSVP" : "Update RSVP")
                             }
-                            .foregroundColor(.white)
+                            .foregroundColor(isSubmitting ? Color.sonexMilk.opacity(0.6) : Color.sonexTextOnAccent)
                             .frame(maxWidth: .infinity)
                             .padding()
-                            .background(isSubmitting ? Color.gray : Color.blue)
+                            .background(isSubmitting ? Color.sonexSurfaceElevated : Color.sonexAccent)
                             .clipShape(RoundedRectangle(cornerRadius: 12))
                         }
                         .disabled(isSubmitting)
@@ -1408,7 +1408,7 @@ struct RSVPView: View {
                 }
                 .padding()
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color.sonexBackground)
             .navigationTitle("RSVP")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1479,19 +1479,19 @@ struct RSVPOptionButton: View {
         Button(action: onTap) {
             HStack(spacing: 16) {
                 Image(systemName: status.icon)
-                    .foregroundColor(isSelected ? .white : status.color)
+                    .foregroundColor(isSelected ? Color.sonexMilk : status.color)
                     .font(.system(size: 20, weight: .medium))
                 
                 Text(status.displayName)
                     .font(.body)
                     .fontWeight(.medium)
-                    .foregroundColor(isSelected ? .white : .primary)
+                    .foregroundColor(isSelected ? Color.sonexMilk : Color.sonexMilk)
                 
                 Spacer()
                 
                 if isSelected {
                     Image(systemName: "checkmark.circle.fill")
-                        .foregroundColor(.white)
+                        .foregroundColor(Color.sonexMilk)
                         .font(.system(size: 20, weight: .medium))
                 }
             }
@@ -1539,7 +1539,7 @@ struct PublicCrateView: View {
                             .scaleEffect(1.2)
                         Text("Loading crate...")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding()
@@ -1547,13 +1547,13 @@ struct PublicCrateView: View {
                     VStack(spacing: 16) {
                         Image(systemName: "music.note.house")
                             .font(.system(size: 48))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                         Text("This crate is empty")
                             .font(.title2)
                             .fontWeight(.semibold)
                         Text("No records have been added to this crate yet.")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -1574,7 +1574,7 @@ struct PublicCrateView: View {
                     .padding()
                 }
             }
-            .background(Color(.systemGroupedBackground))
+            .background(Color.sonexBackground)
             .navigationTitle(crate.name)
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
@@ -1632,10 +1632,10 @@ struct PublicVinylCard: View {
                             Text(price)
                                 .font(.caption2)
                                 .fontWeight(.bold)
-                                .foregroundColor(.white)
+                                .foregroundColor(Color.sonexMilk)
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 3)
-                                .background(.green, in: RoundedRectangle(cornerRadius: 4))
+                                .background(Color.sonexSuccess, in: RoundedRectangle(cornerRadius: 4))
                                 .padding(6)
                         }
                     }
@@ -1653,7 +1653,7 @@ struct PublicVinylCard: View {
 
                     Text(vinyl.artist)
                         .font(.caption2)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color.sonexTextSecondary)
                         .lineLimit(1)
                 }
 
@@ -1665,10 +1665,10 @@ struct PublicVinylCard: View {
                         Label("Message Seller", systemImage: "message")
                             .font(.caption2)
                             .fontWeight(.medium)
-                            .foregroundColor(.white)
+                            .foregroundColor(Color.sonexTextOnAccent)
                             .frame(maxWidth: .infinity)
                             .padding(.vertical, 6)
-                            .background(.blue, in: RoundedRectangle(cornerRadius: 6))
+                            .background(Color.sonexAccent, in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
                 }
@@ -1694,16 +1694,16 @@ struct PublicVinylCard: View {
                     .aspectRatio(1, contentMode: .fill)
             case .failure(_):
                 Rectangle()
-                    .fill(Color(.systemGray5))
+                    .fill(Color.sonexSurfaceElevated)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay(
                         Image(systemName: "music.note")
                             .font(.title)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                     )
             case .empty:
                 Rectangle()
-                    .fill(Color(.systemGray5))
+                    .fill(Color.sonexSurfaceElevated)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay(
                         ProgressView()
@@ -1712,12 +1712,12 @@ struct PublicVinylCard: View {
                     )
             @unknown default:
                 Rectangle()
-                    .fill(Color(.systemGray5))
+                    .fill(Color.sonexSurfaceElevated)
                     .aspectRatio(1, contentMode: .fit)
                     .overlay(
                         Image(systemName: "music.note")
                             .font(.title)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                     )
             }
         }
@@ -1852,15 +1852,16 @@ struct CreateDiscoverPostView: View {
                         HStack {
                             if isCreating {
                                 ProgressView()
-                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                                    .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
                                     .scaleEffect(0.8)
                             }
                             Text(isCreating ? "Creating..." : "Create Post")
                         }
-                        .foregroundColor(.white)
+                        .fontWeight(.semibold)
+                        .foregroundColor(isCreating || !isFormValid ? Color.sonexMilk.opacity(0.6) : Color.sonexTextOnAccent)
                         .frame(maxWidth: .infinity)
                         .padding()
-                        .background(isCreating || !isFormValid ? Color.gray : Color.blue)
+                        .background(isCreating || !isFormValid ? Color.sonexSurfaceElevated : Color.sonexAccent)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .disabled(isCreating || !isFormValid)
@@ -1868,7 +1869,7 @@ struct CreateDiscoverPostView: View {
                 .listRowBackground(Color.clear)
             }
             .scrollContentBackground(.hidden)
-            .background(Color(.systemGroupedBackground))
+            .background(Color.sonexBackground)
             .navigationTitle("New Discover Post")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -1946,7 +1947,7 @@ struct CreateDiscoverPostView: View {
                 
                 Text(selectedType.description)
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
                 
                 // Show upgrade prompt for non-signature users
                 if currentUser?.isSignature != true && !DiscoverPostType.signatureUserOnlyTypes.isEmpty {
@@ -1954,22 +1955,22 @@ struct CreateDiscoverPostView: View {
                         Text("Signature Features")
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundColor(.orange)
+                            .foregroundColor(Color.sonexWarning)
                         
                         ForEach(DiscoverPostType.signatureUserOnlyTypes, id: \.self) { type in
                             Label(type.displayName, systemImage: type.icon)
                                 .font(.caption)
-                                .foregroundColor(.secondary)
+                                .foregroundColor(Color.sonexTextSecondary)
                         }
                         
                         Button("Upgrade to Sonex Signature") {
                             // Handle upgrade
                         }
                         .font(.caption)
-                        .foregroundColor(.orange)
+                        .foregroundColor(Color.sonexWarning)
                     }
                     .padding()
-                    .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                    .background(Color.sonexWarning.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
                 }
             }
         }
@@ -1983,19 +1984,19 @@ struct CreateDiscoverPostView: View {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
                         Image(systemName: "exclamationmark.triangle.fill")
-                            .foregroundColor(.orange)
+                            .foregroundColor(Color.sonexWarning)
                         Text("Use Public Locations")
                             .font(.subheadline)
                             .fontWeight(.medium)
-                            .foregroundColor(.orange)
+                            .foregroundColor(Color.sonexWarning)
                     }
                     
                     Text("For safety, we recommend using public locations like record stores, cafes, or community centers for record swaps.")
                         .font(.caption)
-                        .foregroundColor(.secondary)
+                        .foregroundColor(Color.sonexTextSecondary)
                 }
                 .padding()
-                .background(.orange.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+                .background(Color.sonexWarning.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
             }
             
             Toggle("Use custom location", isOn: $useCustomLocation)
@@ -2032,13 +2033,13 @@ struct CreateDiscoverPostView: View {
                     } else if customAddress.isEmpty {
                         Text("Enter an address to search for a location")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                     }
                 }
             } else {
                 Text("Will use your current location")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             }
         }
         .alert("Location Search Failed", isPresented: $showingLocationError) {
@@ -2061,14 +2062,14 @@ struct CreateDiscoverPostView: View {
                                 .aspectRatio(1, contentMode: .fill)
                         case .failure(_), .empty:
                             Rectangle()
-                                .fill(Color(.systemGray5))
+                                .fill(Color.sonexSurfaceElevated)
                                 .overlay(
                                     Image(systemName: "music.note")
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color.sonexTextSecondary)
                                 )
                         @unknown default:
                             Rectangle()
-                                .fill(Color(.systemGray5))
+                                .fill(Color.sonexSurfaceElevated)
                         }
                     }
                     .frame(width: 40, height: 40)
@@ -2080,7 +2081,7 @@ struct CreateDiscoverPostView: View {
                             .lineLimit(1)
                         Text(record.artist)
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                             .lineLimit(1)
                     }
                     
@@ -2099,7 +2100,7 @@ struct CreateDiscoverPostView: View {
             
             Text("Select a record from your wishlist that you're looking for")
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color.sonexTextSecondary)
         }
     }
     
@@ -2113,7 +2114,7 @@ struct CreateDiscoverPostView: View {
                             .font(.subheadline.weight(.medium))
                         Text("\(crate.recordCount) records")
                             .font(.caption)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                     }
                     
                     Spacer()
@@ -2132,19 +2133,19 @@ struct CreateDiscoverPostView: View {
             if selectedType == .crateDrop {
                 Text("For crate drops, this will be automatically set to your 'For Sale' crate")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             } else if selectedType == .recordSwap {
                 Text("Link a crate to generate interest in your swap meet")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             } else if selectedType == .scouting {
                 Text("Link your 'For Sale' crate for potential swap offers")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             } else if selectedType == .djSet {
                 Text("Link a crate so people can see what you're spinning")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             }
         }
     }
@@ -2181,7 +2182,7 @@ struct CreateDiscoverPostView: View {
             if trackRSVPs {
                 Text("Users will be able to RSVP as 'Going' or 'Interested'")
                     .font(.caption)
-                    .foregroundColor(.secondary)
+                    .foregroundColor(Color.sonexTextSecondary)
             }
         }
     }
@@ -2198,7 +2199,7 @@ struct CreateDiscoverPostView: View {
             
             Text("Crate drop will expire after the selected time")
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color.sonexTextSecondary)
         }
     }
     
@@ -2214,7 +2215,7 @@ struct CreateDiscoverPostView: View {
 
             Text("Your scouting post comes down after the selected time")
                 .font(.caption)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color.sonexTextSecondary)
         }
     }
 
@@ -2388,7 +2389,7 @@ struct CreateDiscoverPostView: View {
             HStack {
                 Label("Selected Location", systemImage: "location.fill")
                     .font(.caption.weight(.medium))
-                    .foregroundColor(.green)
+                    .foregroundColor(Color.sonexSuccess)
                 
                 Spacer()
                 
@@ -2397,7 +2398,7 @@ struct CreateDiscoverPostView: View {
                     customAddress = ""
                 }
                 .font(.caption)
-                .foregroundColor(.red)
+                .foregroundColor(Color.sonexError)
             }
             
             // Map Preview
@@ -2410,7 +2411,7 @@ struct CreateDiscoverPostView: View {
                         latitude: location.latitude,
                         longitude: location.longitude
                        ))
-                .tint(.red)
+                .tint(Color.sonexError)
             }
             .frame(height: 120)
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -2419,7 +2420,7 @@ struct CreateDiscoverPostView: View {
             // Coordinates
             Text("Coordinates: \(location.latitude, specifier: "%.4f"), \(location.longitude, specifier: "%.4f")")
                 .font(.caption2)
-                .foregroundColor(.secondary)
+                .foregroundColor(Color.sonexTextSecondary)
                 .monospaced()
         }
         .padding(12)
@@ -2524,14 +2525,14 @@ struct CrateSelectionSheet: View {
                                 
                                 Text("\(crate.recordCount) records")
                                     .font(.caption)
-                                    .foregroundColor(.secondary)
+                                    .foregroundColor(Color.sonexTextSecondary)
                             }
                             
                             Spacer()
                             
                             if selectedCrate?.id == crate.id {
                                 Image(systemName: "checkmark.circle.fill")
-                                    .foregroundColor(.blue)
+                                    .foregroundColor(Color.sonexAccent)
                                     .font(.title3)
                             }
                         }
@@ -2542,7 +2543,7 @@ struct CrateSelectionSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Color(.systemGroupedBackground))
+            .background(Color.sonexBackground)
             .navigationTitle("Select Crate")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -2683,8 +2684,8 @@ struct DiscoverTabView: View {
                                     .font(.caption2)
                                     .padding(.horizontal, 6)
                                     .padding(.vertical, 2)
-                                    .background(.blue, in: Capsule())
-                                    .foregroundColor(.white)
+                                    .background(Color.sonexAccent, in: Capsule())
+                                    .foregroundColor(Color.sonexTextOnAccent)
                             }
                         }
                     }
@@ -2694,7 +2695,7 @@ struct DiscoverTabView: View {
                     } label: {
                         HStack(spacing: 4) {
                             Image(systemName: "crown.fill")
-                                .foregroundColor(.sonexAmber)
+                                .foregroundColor(.sonexAccent)
                             Text("Upgrade")
                                 .font(.caption)
                                 .fontWeight(.semibold)
@@ -2726,7 +2727,7 @@ struct DiscoverTabView: View {
                         latitude: userLocation.latitude,
                         longitude: userLocation.longitude
                        ))
-                .tint(.sonexAmber)
+                .tint(.sonexAccent)
                 
                 // Search radius circle for free users
                 if viewModel.currentUser?.isSignature == false {
@@ -2737,8 +2738,8 @@ struct DiscoverTabView: View {
                         ),
                         radius: viewModel.maxSearchRadius
                     )
-                    .foregroundStyle(.blue.opacity(0.1))
-                    .stroke(.blue, lineWidth: 2)
+                    .foregroundStyle(Color.sonexAccent.opacity(0.1))
+                    .stroke(Color.sonexAccent, lineWidth: 2)
                 }
             }
             
@@ -2761,6 +2762,15 @@ struct DiscoverTabView: View {
                     let _ = print("⚠️ [Map] Skipping post with no coordinates: \(post.title ?? "No title")")
                 }
             }
+        }
+        // Retro theme: muted map so the warm pins and Neon "You" stand out,
+        // with a warm Espresso wash over Apple's cool dark style.
+        .mapStyle(.standard(elevation: .flat, emphasis: .muted, pointsOfInterest: .excludingAll))
+        .overlay {
+            Color.sonexEspresso.opacity(0.28)
+                .blendMode(.multiply)
+                .allowsHitTesting(false)
+                .ignoresSafeArea()
         }
         .mapControls {
             MapCompass()
@@ -2818,7 +2828,7 @@ struct DiscoverTabView: View {
         Button { showingPostList = true } label: {
             Image(systemName: "list.bullet")
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
                 .frame(width: 44, height: 44)
                 .background(.regularMaterial, in: Circle())
                 .shadow(color: .black.opacity(0.25), radius: 6, x: 0, y: 3)
@@ -2831,7 +2841,7 @@ struct DiscoverTabView: View {
         Button(action: recenterOnUser) {
             Image(systemName: "location.fill")
                 .font(.title3)
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
                 .frame(width: 44, height: 44)
                 .background(.regularMaterial, in: Circle())
                 .shadow(color: .black.opacity(0.25), radius: 6, x: 0, y: 3)
@@ -2853,9 +2863,9 @@ struct DiscoverTabView: View {
                         Image(systemName: "plus")
                             .font(.title2)
                             .fontWeight(.semibold)
-                            .foregroundColor(.white)
+                            .foregroundColor(Color.sonexMilk)
                             .frame(width: 56, height: 56)
-                            .background(.blue.gradient, in: Circle())
+                            .background(LinearGradient.sonexSecondaryGradient, in: Circle())
                             .shadow(color: .black.opacity(0.3), radius: 8, x: 0, y: 4)
                     }
                 }
@@ -2890,7 +2900,7 @@ struct PostTypeFilterSheet: View {
                     VStack(spacing: 24) {
                         Image(systemName: "crown.fill")
                             .font(.system(size: 48))
-                            .foregroundColor(.sonexAmber)
+                            .foregroundColor(.sonexAccent)
                         
                         Text("Premium Feature")
                             .font(.title2)
@@ -2898,7 +2908,7 @@ struct PostTypeFilterSheet: View {
                         
                         Text("Post type filtering is available for Sonex Signature members. Upgrade to filter discover posts by event type and see more posts in your area.")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                             .multilineTextAlignment(.center)
                             .padding(.horizontal)
                         
@@ -2906,7 +2916,7 @@ struct PostTypeFilterSheet: View {
                             dismiss()
                         }
                         .buttonStyle(.borderedProminent)
-                        .tint(.sonexAmber)
+                        .tint(.sonexAccent)
                         
                         Spacer()
                     }
@@ -2930,12 +2940,12 @@ struct PostTypeFilterSheet: View {
                                             .frame(width: 24)
                                         
                                         Text(postType.displayName)
-                                            .foregroundColor(.primary)
+                                            .foregroundColor(Color.sonexMilk)
                                         
                                         Spacer()
                                         
                                         Image(systemName: workingSelection.contains(postType) ? "checkmark.circle.fill" : "circle")
-                                            .foregroundColor(workingSelection.contains(postType) ? .blue : .gray)
+                                            .foregroundColor(workingSelection.contains(postType) ? Color.sonexAccent : Color.sonexSurfaceElevated)
                                     }
                                 }
                                 .buttonStyle(.plain)
@@ -2954,7 +2964,7 @@ struct PostTypeFilterSheet: View {
                             Button("Deselect All") {
                                 workingSelection.removeAll()
                             }
-                            .foregroundColor(.red)
+                            .foregroundColor(Color.sonexError)
                         }
                     }
                 }
@@ -3000,7 +3010,7 @@ struct SearchRadiusIndicator: View {
     var body: some View {
         HStack(spacing: 8) {
             Image(systemName: "location.circle")
-                .foregroundColor(isSignatureUser ? .sonexAmber : .blue)
+                .foregroundColor(isSignatureUser ? .sonexAccent : Color.sonexAccent)
             
             Text(radiusText)
                 .font(.caption)
@@ -3008,7 +3018,7 @@ struct SearchRadiusIndicator: View {
             
             if !isSignatureUser {
                 Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundColor(.orange)
+                    .foregroundColor(Color.sonexWarning)
                     .font(.caption)
             }
         }
@@ -3033,7 +3043,7 @@ struct RecordSelectionSheet: View {
                     VStack(spacing: 16) {
                         Image(systemName: "music.note.house")
                             .font(.system(size: 48))
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                         
                         Text("No Wishlist Records")
                             .font(.title2)
@@ -3041,7 +3051,7 @@ struct RecordSelectionSheet: View {
                         
                         Text("Add records to your wishlist to use them in scouting posts")
                             .font(.subheadline)
-                            .foregroundColor(.secondary)
+                            .foregroundColor(Color.sonexTextSecondary)
                             .multilineTextAlignment(.center)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -3060,14 +3070,14 @@ struct RecordSelectionSheet: View {
                                             .aspectRatio(1, contentMode: .fill)
                                     case .failure(_), .empty:
                                         Rectangle()
-                                            .fill(Color(.systemGray5))
+                                            .fill(Color.sonexSurfaceElevated)
                                             .overlay(
                                                 Image(systemName: "music.note")
-                                                    .foregroundColor(.secondary)
+                                                    .foregroundColor(Color.sonexTextSecondary)
                                             )
                                     @unknown default:
                                         Rectangle()
-                                            .fill(Color(.systemGray5))
+                                            .fill(Color.sonexSurfaceElevated)
                                     }
                                 }
                                 .frame(width: 50, height: 50)
@@ -3081,13 +3091,13 @@ struct RecordSelectionSheet: View {
                                     
                                     Text(record.artist)
                                         .font(.subheadline)
-                                        .foregroundColor(.secondary)
+                                        .foregroundColor(Color.sonexTextSecondary)
                                         .lineLimit(1)
                                     
                                     if let year = record.year {
                                         Text(String(year)) // not "2,021" (BUG-37)
                                             .font(.caption)
-                                            .foregroundColor(.secondary)
+                                            .foregroundColor(Color.sonexTextSecondary)
                                     }
                                 }
                                 
@@ -3095,7 +3105,7 @@ struct RecordSelectionSheet: View {
                                 
                                 if selectedRecord?.id == record.id {
                                     Image(systemName: "checkmark.circle.fill")
-                                        .foregroundColor(.blue)
+                                        .foregroundColor(Color.sonexAccent)
                                         .font(.title3)
                                 }
                             }
@@ -3107,7 +3117,7 @@ struct RecordSelectionSheet: View {
                 }
             }
             .scrollContentBackground(.hidden)
-            .background(Color(.systemGroupedBackground))
+            .background(Color.sonexBackground)
             .navigationTitle("Select Record")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

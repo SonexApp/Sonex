@@ -49,7 +49,7 @@ struct DiscoverPostListView: View {
                     .animation(.default, value: sortedPosts.map(\.id))
                 }
             }
-            .background(Color.sonexCharcoal)
+            .background(Color.sonexBackground)
             .navigationTitle("Nearby Posts")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
@@ -60,7 +60,7 @@ struct DiscoverPostListView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 8)
-                .background(Color.sonexCharcoal)
+                .background(Color.sonexBackground)
             }
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -111,13 +111,13 @@ struct DiscoverPostListView: View {
         VStack(spacing: 12) {
             Image(systemName: "map")
                 .font(.system(size: 40))
-                .foregroundStyle(.white.opacity(0.4))
+                .foregroundStyle(Color.sonexMilk.opacity(0.4))
             Text("No posts nearby right now")
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
             Text("Crate drops, swaps, DJ sets and scouting posts near you show up here.")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 .multilineTextAlignment(.center)
         }
         .padding(32)
@@ -140,22 +140,22 @@ struct DiscoverPostListRow: View {
                 .overlay(
                     Image(systemName: post.type.icon)
                         .font(.system(size: 18, weight: .bold))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 )
 
             VStack(alignment: .leading, spacing: 3) {
                 Text(post.title ?? post.type.displayName)
                     .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .lineLimit(1)
 
                 HStack(spacing: 4) {
                     Text(post.type.displayName)
                         .foregroundStyle(post.type.color)
                     if let distance {
-                        Text("·").foregroundStyle(.white.opacity(0.4))
+                        Text("·").foregroundStyle(Color.sonexMilk.opacity(0.4))
                         Text(Self.format(distance))
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     }
                 }
                 .font(.caption)
@@ -163,7 +163,7 @@ struct DiscoverPostListRow: View {
                 if let timing = post.timingLabel(now: now) {
                     Label(timing, systemImage: post.timingIcon)
                         .font(.caption)
-                        .foregroundStyle(isLive ? Color.green : .white.opacity(0.6))
+                        .foregroundStyle(isLive ? Color.sonexSuccess : Color.sonexMilk.opacity(0.6))
                         .lineLimit(1)
                 }
             }
@@ -172,7 +172,7 @@ struct DiscoverPostListRow: View {
 
             Image(systemName: "chevron.right")
                 .font(.caption.weight(.semibold))
-                .foregroundStyle(.white.opacity(0.25))
+                .foregroundStyle(Color.sonexMilk.opacity(0.25))
         }
         .padding(.vertical, 6)
         .contentShape(Rectangle())

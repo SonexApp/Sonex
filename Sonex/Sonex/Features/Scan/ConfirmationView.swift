@@ -23,7 +23,7 @@ struct ConfirmationView: View {
     
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             
             if isLoading {
                 loadingView
@@ -43,12 +43,12 @@ struct ConfirmationView: View {
     private var loadingView: some View {
         VStack(spacing: 24) {
             ProgressView()
-                .progressViewStyle(CircularProgressViewStyle(tint: .sonexAmber))
+                .progressViewStyle(CircularProgressViewStyle(tint: .sonexAccent))
                 .scaleEffect(1.5)
             
             Text("Fetching your registered vinyl...")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
         }
     }
     
@@ -75,11 +75,11 @@ struct ConfirmationView: View {
                     .aspectRatio(contentMode: .fill)
             } placeholder: {
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.gray.opacity(0.3))
+                    .fill(Color.sonexSurfaceElevated.opacity(0.3))
                     .overlay {
                         Image(systemName: "music.note")
                             .font(.system(size: 40))
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                     }
             }
             .frame(width: 200, height: 200)
@@ -90,23 +90,23 @@ struct ConfirmationView: View {
                     Text(vinyl.title)
                         .font(.title2)
                         .fontWeight(.semibold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     if vinyl.releaseEdition != .standard {
                         Text("NM/NM")
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Color.sonexEspresso)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
-                            .background(Color.sonexAmber)
+                            .background(Color.sonexAccent)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
                     }
                 }
                 
                 Text(vinyl.artist)
                     .font(.subheadline)
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
             }
         }
     }
@@ -126,7 +126,7 @@ struct ConfirmationView: View {
                     detailRow(title: "CATALOG NUMBER", value: catalogNumber)
                     detailRow(title: "MATRIX / RUNOUT", value: "\(matrixCode)", isLast: true)
                 }
-                .background(Color.white.opacity(0.1))
+                .background(Color.sonexMilk.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
         }
@@ -138,20 +138,20 @@ struct ConfirmationView: View {
             if let label = vinyl.label, !label.isEmpty {
                 Text("\(label)")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
                 
             if let year = vinyl.year {
                 HStack(spacing: 16) {
                     Text(String(year)) // not "2,021" (BUG-37)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
             }
             
             
                     
                     Text("Electronic, Hip Hop, Funk/Soul")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                 }
             }
         }
@@ -169,11 +169,11 @@ struct ConfirmationView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("LISTING")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         Text(vinyl.forSale ? "Listed" : "Not Listed")
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                     }
                     
                     Spacer()
@@ -182,16 +182,16 @@ struct ConfirmationView: View {
                         Text("$\(Int(askingPrice))")
                             .font(.subheadline)
                             .fontWeight(.bold)
-                            .foregroundStyle(Color.sonexAmber)
+                            .foregroundStyle(Color.sonexAccent)
                             .padding(.horizontal, 12)
                             .padding(.vertical, 6)
-                            .background(Color.sonexAmber.opacity(0.2))
+                            .background(Color.sonexAccent.opacity(0.2))
                             .clipShape(RoundedRectangle(cornerRadius: 6))
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .background(Color.white.opacity(0.1))
+                .background(Color.sonexMilk.opacity(0.1))
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
@@ -201,17 +201,17 @@ struct ConfirmationView: View {
     private func sectionHeader(_ title: String) -> some View {
         HStack {
             Rectangle()
-                .fill(.white.opacity(0.3))
+                .fill(Color.sonexMilk.opacity(0.3))
                 .frame(height: 1)
             
             Text(title)
                 .font(.caption2)
                 .fontWeight(.medium)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 .padding(.horizontal, 12)
             
             Rectangle()
-                .fill(.white.opacity(0.3))
+                .fill(Color.sonexMilk.opacity(0.3))
                 .frame(height: 1)
         }
         .padding(.bottom, 8)
@@ -224,11 +224,11 @@ struct ConfirmationView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     Text(value)
                         .font(.caption)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 Spacer()
             }
@@ -237,7 +237,7 @@ struct ConfirmationView: View {
             
             if !isLast {
                 Divider()
-                    .background(.white.opacity(0.2))
+                    .background(Color.sonexMilk.opacity(0.2))
                     .padding(.horizontal, 16)
             }
         }
@@ -250,21 +250,21 @@ struct ConfirmationView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     Text(value)
                         .font(.caption)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.caption)
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background(Color.white.opacity(0.1))
+        .background(Color.sonexMilk.opacity(0.1))
     }
     
     @ViewBuilder
@@ -275,7 +275,7 @@ struct ConfirmationView: View {
             HStack {
                 if isConfirming {
                     ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
+                        .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
                         .scaleEffect(0.8)
                 } else {
                     Text(hasTagHash ? "Confirm" : "Close")
@@ -284,8 +284,8 @@ struct ConfirmationView: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 50)
-            .foregroundStyle(.white)
-            .background(hasTagHash ? .red : Color.sonexAmber)
+            .foregroundStyle(Color.sonexMilk)
+            .background(hasTagHash ? Color.sonexError : Color.sonexAccent)
             .clipShape(RoundedRectangle(cornerRadius: 12))
         }
         .disabled(isConfirming)
@@ -297,16 +297,16 @@ struct ConfirmationView: View {
         VStack(spacing: 16) {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 48))
-                .foregroundStyle(.red)
+                .foregroundStyle(Color.sonexError)
             
             Text("Failed to load vinyl entry")
                 .font(.headline)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
             
             if let error = errorMessage {
                 Text(error)
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     .multilineTextAlignment(.center)
             }
             
@@ -316,7 +316,7 @@ struct ConfirmationView: View {
                 }
             }
             .buttonStyle(.bordered)
-            .tint(.sonexAmber)
+            .tint(.sonexAccent)
         }
         .padding()
     }
@@ -326,16 +326,16 @@ struct ConfirmationView: View {
         VStack(spacing: 24) {
             Image(systemName: "vinyl.circle")
                 .font(.system(size: 48))
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
             
             VStack(spacing: 8) {
                 Text("No Album Found")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 
                 Text("This NFC tag is not associated with any album in your collection.")
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     .multilineTextAlignment(.center)
             }
             

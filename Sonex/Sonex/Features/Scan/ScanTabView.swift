@@ -25,7 +25,7 @@ struct ScanTabView: View {
     
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             
             VStack(spacing: 24) {
                 Spacer()
@@ -55,11 +55,11 @@ struct ScanTabView: View {
             Text("Add a Record")
                 .font(.title2)
                 .fontWeight(.semibold)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
             
             Text("Scan a blank Spin Tag to add a record.")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
                 .multilineTextAlignment(.center)
                 .padding(.horizontal, 32)
         }
@@ -100,7 +100,7 @@ struct ScanTabView: View {
             .delay(animationDelay)
         
         Circle()
-            .strokeBorder(Color.sonexAmber.opacity(0.3), lineWidth: 2)
+            .strokeBorder(Color.sonexAccent.opacity(0.3), lineWidth: 2)
             .frame(width: ringSize, height: ringSize)
             .scaleEffect(nfcManager.isScanning ? 1.2 : 1.0)
             .opacity(nfcManager.isScanning ? 0.2 : 0.6)
@@ -111,17 +111,17 @@ struct ScanTabView: View {
     private var nfcCenterCircle: some View {
         ZStack {
             Circle()
-                .fill(Color.sonexAmber.opacity(0.1))
+                .fill(Color.sonexAccent.opacity(0.1))
                 .frame(width: 160, height: 160)
             
             Circle()
-                .strokeBorder(Color.sonexAmber, lineWidth: 3)
+                .strokeBorder(Color.sonexAccent, lineWidth: 3)
                 .frame(width: 160, height: 160)
             
             VStack(spacing: 8) {
                 Image(systemName: "wave.3.right.circle.fill")
                     .font(.system(size: 48))
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                 
                 nfcStatusText
             }
@@ -133,11 +133,11 @@ struct ScanTabView: View {
         if isCheckingTag {
             Text("Checking Tag...")
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
         } else if nfcManager.isScanning {
             Text("Scanning...")
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
         }
     }
     @ViewBuilder 
@@ -150,7 +150,7 @@ struct ScanTabView: View {
         }) {
             Text("or add vinyl without a tag")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.7))
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
                 .underline()
         }
     }
@@ -181,8 +181,8 @@ struct ScanTabView: View {
         }
         .frame(maxWidth: .infinity)
         .frame(height: 50)
-        .foregroundStyle(nfcManager.isScanning ? .white : Color.sonexCharcoal)
-        .background(nfcManager.isScanning ? Color.red : Color.sonexAmber)
+        .foregroundStyle(nfcManager.isScanning ? Color.sonexMilk : Color.sonexBackground)
+        .background(nfcManager.isScanning ? Color.sonexError : Color.sonexAccent)
         .clipShape(RoundedRectangle(cornerRadius: 12))
     }
     
@@ -192,14 +192,14 @@ struct ScanTabView: View {
             if let error = errorMessage ?? nfcManager.lastError {
                 Text(error)
                     .font(.caption)
-                    .foregroundStyle(.red)
+                    .foregroundStyle(Color.sonexError)
                     .multilineTextAlignment(.center)
             }
             
             if !nfcManager.isAvailable {
                 Text("Spin Tags need an iPhone with NFC")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     .multilineTextAlignment(.center)
             }
         }
@@ -261,7 +261,7 @@ struct VinylRegistrationFlowView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 switch registrationData.currentStep {
                 case .nfcScan:
@@ -300,7 +300,7 @@ struct VinylRegistrationFlowView: View {
                 
                 ToolbarItem(placement: .principal) {
                     Text(registrationData.currentStep.title)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .fontWeight(.semibold)
                 }
             }

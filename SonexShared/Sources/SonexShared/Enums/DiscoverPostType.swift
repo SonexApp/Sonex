@@ -34,15 +34,16 @@ extension DiscoverPostType {
 
     public var color: Color {
         switch self {
-        case .crateDrop:      return Color(red: 255/255, green: 159/255, blue: 10/255) // Sonex amber
-        case .recordSwap:     return .orange
-        case .collectionSale: return .green
-        case .scouting:       return .blue
-        case .djSet:          return .purple
-        case .recordStore:    return .cyan
-        case .listeningSpace: return .indigo
-        case .dancingBar:     return .teal
-        case .event:          return .red
+        // Retro theme (Nov 20): see RetroPalette.
+        case .crateDrop:      return RetroPalette.mustard
+        case .recordSwap:     return RetroPalette.spicy
+        case .collectionSale: return RetroPalette.olive
+        case .scouting:       return RetroPalette.teal
+        case .djSet:          return RetroPalette.berry
+        case .recordStore:    return RetroPalette.dustyBlue
+        case .listeningSpace: return RetroPalette.plum
+        case .dancingBar:     return RetroPalette.jade
+        case .event:          return RetroPalette.ember
         }
     }
 

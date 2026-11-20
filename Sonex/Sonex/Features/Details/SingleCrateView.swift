@@ -86,15 +86,19 @@ struct SingleCrateView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
 
                 contentView
             }
             .navigationTitle(crate.name)
             .navigationBarTitleDisplayMode(viewMode == .grid ? .inline : .large)
             .toolbar {
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    toolbarContent
+                // Protected crates (For Sale, Wishlist) have no settings or
+                // Select, so skip the item: an empty one drew a blank bubble.
+                if (viewMode == .stack && !isProtectedCrate) || shouldShowSelectButton {
+                    ToolbarItem(placement: .navigationBarTrailing) {
+                        toolbarContent
+                    }
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -103,14 +107,14 @@ struct SingleCrateView: View {
                         showingCrateSelection = true
                     }
                     .font(.headline.weight(.semibold))
-                    .foregroundStyle(.black)
+                    .foregroundStyle(Color.sonexEspresso)
                     .frame(maxWidth: .infinity)
                     .padding()
-                    .background(Color.sonexAmber)
+                    .background(Color.sonexAccent)
                     .cornerRadius(12)
                     .padding(.horizontal, 24)
                     .padding(.bottom, 24)
-                    .background(.black.opacity(0.8))
+                    .background(Color.sonexEspresso.opacity(0.8))
                 }
             }
         }
@@ -190,7 +194,7 @@ struct SingleCrateView: View {
                     showingSettings = true
                 } label: {
                     Image(systemName: "ellipsis.circle")
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
             }
             
@@ -198,7 +202,7 @@ struct SingleCrateView: View {
                 Button(viewMode == .stack ? "Select" : "Cancel") {
                     toggleViewMode()
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
             }
         }
     }
@@ -257,7 +261,7 @@ struct SingleCrateView: View {
             // ── Swipe hint ───────────────────────────────────────────────────
             Label("Swipe down to flip", systemImage: "hand.draw")
                 .font(.caption)
-                .foregroundStyle(.white.opacity(0.35))
+                .foregroundStyle(Color.sonexMilk.opacity(0.35))
 
             Spacer()
         }
@@ -274,7 +278,7 @@ struct SingleCrateView: View {
                 HStack {
                     Text("\(selectedVinyls.count) selected")
                         .font(.subheadline)
-                        .foregroundStyle(Color.sonexAmber)
+                        .foregroundStyle(Color.sonexAccent)
                     
                     Spacer()
                     
@@ -282,19 +286,19 @@ struct SingleCrateView: View {
                         selectAllVinyls()
                     }
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     .opacity(selectedVinyls.count == vinylEntries.count ? 0 : 1)
                     
                     Button("Clear") {
                         clearAllSelections()
                     }
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.7))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     .padding(.leading, 16)
                 }
                 .padding(.horizontal, 24)
                 .padding(.vertical, 8)
-                .background(.black.opacity(0.2))
+                .background(Color.sonexEspresso.opacity(0.2))
             }
             
             // Grid content
@@ -303,10 +307,10 @@ struct SingleCrateView: View {
                 VStack(spacing: 16) {
                     Image(systemName: "square.grid.2x2")
                         .font(.system(size: 60))
-                        .foregroundStyle(.white.opacity(0.3))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.3))
                     Text("No records to select")
                         .font(.title3)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 Spacer()
             } else {
@@ -372,18 +376,18 @@ struct SingleCrateView: View {
             // Selection overlay
             if selectedVinyls.contains(vinyl.id) {
                 Rectangle()
-                    .fill(.black.opacity(0.4))
+                    .fill(Color.sonexEspresso.opacity(0.4))
                 
                 VStack {
                     HStack {
                         Spacer()
                         Circle()
-                            .fill(Color.sonexAmber)
+                            .fill(Color.sonexAccent)
                             .frame(width: 28, height: 28)
                             .overlay {
                                 Image(systemName: "checkmark")
                                     .font(.system(size: 14, weight: .bold))
-                                    .foregroundStyle(.black)
+                                    .foregroundStyle(Color.sonexEspresso)
                             }
                     }
                     .padding(12)
@@ -394,7 +398,7 @@ struct SingleCrateView: View {
                     HStack {
                         Spacer()
                         Circle()
-                            .strokeBorder(.white.opacity(0.6), lineWidth: 2)
+                            .strokeBorder(Color.sonexMilk.opacity(0.6), lineWidth: 2)
                             .frame(width: 28, height: 28)
                     }
                     .padding(12)
@@ -406,7 +410,7 @@ struct SingleCrateView: View {
         .overlay(
             RoundedRectangle(cornerRadius: CrateStack.cornerRadius)
                 .strokeBorder(
-                    selectedVinyls.contains(vinyl.id) ? Color.sonexAmber.opacity(0.6) : .white.opacity(0.08),
+                    selectedVinyls.contains(vinyl.id) ? Color.sonexAccent.opacity(0.6) : Color.sonexMilk.opacity(0.08),
                     lineWidth: selectedVinyls.contains(vinyl.id) ? 2 : 1
                 )
         )
@@ -528,7 +532,7 @@ struct SingleCrateView: View {
         .clipShape(RoundedRectangle(cornerRadius: CrateStack.cornerRadius))
         .overlay(
             RoundedRectangle(cornerRadius: CrateStack.cornerRadius)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 1)
+                .strokeBorder(Color.sonexMilk.opacity(0.08), lineWidth: 1)
         )
         .coverStickers(CoverStickers(vinyl: vinyl, isWishlisted: isWishlistCrate, size: 40), inset: 10)
     }
@@ -541,7 +545,7 @@ struct SingleCrateView: View {
         Rectangle()
             .fill(
                 LinearGradient(
-                    colors: [Color.gray.opacity(0.35), Color.gray.opacity(0.15)],
+                    colors: [Color.sonexSurfaceElevated.opacity(0.35), Color.sonexSurfaceElevated.opacity(0.15)],
                     startPoint: .topLeading,
                     endPoint: .bottomTrailing
                 )
@@ -549,7 +553,7 @@ struct SingleCrateView: View {
             .overlay {
                 Image(systemName: "music.note")
                     .font(.system(size: 44, weight: .thin))
-                    .foregroundStyle(.white.opacity(0.4))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.4))
             }
     }
 
@@ -560,18 +564,18 @@ struct SingleCrateView: View {
         VStack(spacing: 6) {
             Text(vinyl.title)
                 .font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk)
                 .multilineTextAlignment(.center)
                 .lineLimit(2)
 
             Text(vinyl.artist)
                 .font(.subheadline)
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
 
             if let year = vinyl.year {
                 Text(String(year))
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
             }
         }
     }
@@ -582,11 +586,11 @@ struct SingleCrateView: View {
     private var loadingView: some View {
         VStack(spacing: 16) {
             ProgressView()
-                .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexAmber))
+                .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexAccent))
                 .scaleEffect(1.5)
             Text("Loading records…")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
         }
     }
 
@@ -595,14 +599,14 @@ struct SingleCrateView: View {
         VStack(spacing: 24) {
             Image(systemName: "music.note.house")
                 .font(.system(size: 60))
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
             VStack(spacing: 8) {
                 Text("No Records Found")
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 Text("This crate doesn't contain any records yet.")
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     .multilineTextAlignment(.center)
             }
         }

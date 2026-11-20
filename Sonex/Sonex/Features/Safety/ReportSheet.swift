@@ -34,15 +34,15 @@ struct ReportSheet: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 if didSend {
                     VStack(spacing: 14) {
                         Image(systemName: "checkmark.shield.fill")
-                            .font(.system(size: 44)).foregroundStyle(Color.sonexAmber)
-                        Text("Thanks for letting us know").font(.title3.weight(.semibold)).foregroundStyle(.white)
+                            .font(.system(size: 44)).foregroundStyle(Color.sonexAccent)
+                        Text("Thanks for letting us know").font(.title3.weight(.semibold)).foregroundStyle(Color.sonexMilk)
                         Text("The Sonex team reviews reports within 24 hours. The person you reported isn't told who reported them.")
-                            .multilineTextAlignment(.center).foregroundStyle(.white.opacity(0.75))
-                        Button("Done") { dismiss() }.buttonStyle(.borderedProminent).tint(Color.sonexAmber)
+                            .multilineTextAlignment(.center).foregroundStyle(Color.sonexMilk.opacity(0.75))
+                        Button("Done") { dismiss() }.buttonStyle(.borderedProminent).tint(Color.sonexAccent)
                     }
                     .padding(32)
                 } else {
@@ -53,10 +53,10 @@ struct ReportSheet: View {
                                     reason = option
                                 } label: {
                                     HStack {
-                                        Text(option.label).foregroundStyle(.white)
+                                        Text(option.label).foregroundStyle(Color.sonexMilk)
                                         Spacer()
                                         if reason == option {
-                                            Image(systemName: "checkmark").foregroundStyle(Color.sonexAmber)
+                                            Image(systemName: "checkmark").foregroundStyle(Color.sonexAccent)
                                         }
                                     }
                                 }
@@ -137,7 +137,7 @@ struct UserSafetyMenu: View {
                 }
             }
         } label: {
-            Image(systemName: "ellipsis.circle").foregroundStyle(.white)
+            Image(systemName: "ellipsis.circle").foregroundStyle(Color.sonexMilk)
         }
         .accessibilityLabel("More options for @\(user.username)")
         .task { isBlocked = await db.hasBlocked(userId: user.id) }
