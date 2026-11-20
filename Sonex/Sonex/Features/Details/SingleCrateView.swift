@@ -48,7 +48,6 @@ struct SingleCrateView: View {
 
     @State private var vinylEntries: [VinylEntry] = []
     @State private var isLoading = true
-    @State private var isLoadingImages = false
     @State private var preloadedImages: [String: UIImage] = [:]
 
     @State private var flipPhase: FlipPhase = .idle
@@ -174,7 +173,7 @@ struct SingleCrateView: View {
     
     @ViewBuilder
     private var contentView: some View {
-        if isLoading || isLoadingImages {
+        if isLoading {
             loadingView
         } else if vinylEntries.isEmpty {
             emptyStateView
@@ -585,7 +584,7 @@ struct SingleCrateView: View {
             ProgressView()
                 .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexAmber))
                 .scaleEffect(1.5)
-            Text(isLoadingImages ? "Loading album covers…" : "Loading records…")
+            Text("Loading records…")
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.6))
         }
@@ -765,35 +764,31 @@ struct SingleCrateView: View {
         }
     }
 
+    /// BUG-33: covers fill in as each one is ready instead of after the whole
+    /// crate. In-memory covers show immediately; the rest load front of the
+    /// stack first (the cache caps parallel downloads and puts these ahead
+    /// of background prefetches).
     private func preloadImages() async {
-        guard !vinylEntries.isEmpty else { return }
-        await MainActor.run { isLoadingImages = true }
+        let urls = vinylEntries.compactMap(\.coverArtUrl).filter { !$0.isEmpty }
+        guard !urls.isEmpty else { return }
 
+        var ready = preloadedImages
+        for url in urls where ready[url] == nil {
+            ready[url] = ImageCacheManager.shared.memoryImage(for: url)
+        }
+        preloadedImages = ready
+
+        let pending = urls.filter { preloadedImages[$0] == nil }
         await withTaskGroup(of: (String, UIImage?).self) { group in
-            for vinyl in vinylEntries {
-                if let url = vinyl.coverArtUrl {
-                    group.addTask {
-                        let img = await downloadImage(from: url)
-                        return (url, img)
-                    }
-                }
+            for url in pending {
+                group.addTask { (url, await ImageCacheManager.shared.image(for: url)) }
             }
-            var loaded: [String: UIImage] = [:]
             for await (url, img) in group {
-                if let img { loaded[url] = img }
-            }
-            await MainActor.run {
-                self.preloadedImages = loaded
-                self.isLoadingImages = false
+                if let img { preloadedImages[url] = img }
             }
         }
     }
 
-    /// Through the shared disk cache (SNX-30), so covers show offline and
-    /// large Cover Art Archive images load as thumbnails.
-    private func downloadImage(from urlString: String) async -> UIImage? {
-        await dbManager.getCachedCoverArt(for: urlString)
-    }
 
 }
 

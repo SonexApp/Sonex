@@ -264,7 +264,7 @@ struct TradeRecordTile: View {
         Button(action: onTap) {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack(alignment: .topTrailing) {
-                    AsyncImage(url: URL(string: vinyl.coverArtUrl ?? "")) { phase in
+                    CoverImage(url: vinyl.coverArtUrl) { phase in
                         switch phase {
                         case .success(let image):
                             image.resizable().aspectRatio(1, contentMode: .fill)

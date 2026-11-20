@@ -40,8 +40,15 @@ struct RootView: View {
                 AlbumDetailsView(vinyl: vinyl)
             }
         }
+        // sonex:// links are taken by the app-level handler (SonexApp) and
+        // arrive through `lastBackgroundTagHash` below, so they're handled once
+        // (BUG-24). Only the https App Clip links come through here.
         .onOpenURL { url in
-            handleIncomingURL(url)
+            if url.scheme != "sonex" { handleIncomingURL(url) }
+        }
+        .onReceive(backgroundNFCManager.$lastBackgroundTagHash) { tagHash in
+            guard tagHash != nil, let pending = backgroundNFCManager.consumePendingTag() else { return }
+            lookupAndShowAlbum(for: pending)
         }
         .task {
             showingTermsAcceptance = await dbManager.needsTermsAcceptance()

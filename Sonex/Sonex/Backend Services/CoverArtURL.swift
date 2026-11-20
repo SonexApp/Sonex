@@ -10,7 +10,7 @@
 
 import Foundation
 
-enum CoverArtURL {
+nonisolated enum CoverArtURL {
     /// Thumbnail edge length for on-screen covers (CAA offers 250, 500, 1200).
     static let displaySize = 500
 

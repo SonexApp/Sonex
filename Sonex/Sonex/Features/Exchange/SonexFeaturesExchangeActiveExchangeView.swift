@@ -564,8 +564,8 @@ struct ActiveExchangeView: View {
                 .fill(Color.white.opacity(0.08))
                 .aspectRatio(1, contentMode: .fit)
                 .overlay {
-                    if let entry, let urlString = entry.coverArtUrl, let url = URL(string: urlString) {
-                        AsyncImage(url: url) { phase in
+                    if let entry, let urlString = entry.coverArtUrl, !urlString.isEmpty {
+                        CoverImage(url: urlString) { phase in
                             switch phase {
                             case .success(let img):
                                 img.resizable().scaledToFill()

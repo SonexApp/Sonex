@@ -1068,7 +1068,7 @@ struct RecordPreviewCard: View {
         Button(action: onTap) {
             HStack(spacing: 16) {
                 // Album artwork
-                AsyncImage(url: URL(string: record.coverArtUrl ?? "")) { phase in
+                CoverImage(url: record.coverArtUrl) { phase in
                     switch phase {
                     case .success(let image):
                         image
@@ -1132,7 +1132,7 @@ struct RecordDetailView: View {
                 VStack(alignment: .leading, spacing: 24) {
                     // Album artwork and basic info
                     HStack(alignment: .top, spacing: 20) {
-                        AsyncImage(url: URL(string: record.coverArtUrl ?? "")) { phase in
+                        CoverImage(url: record.coverArtUrl) { phase in
                             switch phase {
                             case .success(let image):
                                 image
@@ -1629,7 +1629,7 @@ struct PublicVinylCard: View {
 
     @ViewBuilder
     private var coverArtImage: some View {
-        AsyncImage(url: URL(string: vinyl.coverArtUrl ?? "")) { phase in
+        CoverImage(url: vinyl.coverArtUrl) { phase in
             switch phase {
             case .success(let image):
                 image
@@ -1947,7 +1947,7 @@ struct CreateDiscoverPostView: View {
         Section("Looking For") {
             if let record = selectedRecord {
                 HStack {
-                    AsyncImage(url: URL(string: record.coverArtUrl ?? "")) { phase in
+                    CoverImage(url: record.coverArtUrl) { phase in
                         switch phase {
                         case .success(let image):
                             image
@@ -2890,7 +2890,7 @@ struct RecordSelectionSheet: View {
                             onSelection(record)
                         } label: {
                             HStack(spacing: 16) {
-                                AsyncImage(url: URL(string: record.coverArtUrl ?? "")) { phase in
+                                CoverImage(url: record.coverArtUrl) { phase in
                                     switch phase {
                                     case .success(let image):
                                         image

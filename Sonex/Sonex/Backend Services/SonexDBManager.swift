@@ -145,256 +145,6 @@ struct VinylEntryPayload: Codable {
     }
 }
 
-// MARK: - Image Cache Manager
-@MainActor
-class ImageCacheManager {
-    static let shared = ImageCacheManager()
-    
-    private let memoryCache = NSCache<NSString, UIImage>()
-    private let fileManager = FileManager.default
-    private let cacheDirectory: URL
-    private let maxCacheSize: Int = 150 * 1024 * 1024 // 150MB, oldest-used removed first
-    /// Unused for this long → removed. Reads refresh the date, so covers you
-    /// look at stay available offline (REQ-17 / SNX-30).
-    private let maxCacheAge: TimeInterval = 60 * 24 * 60 * 60 // 60 days
-    
-    private init() {
-        // Application Support, excluded from iCloud backup: the system won't
-        // purge it like Caches (offline covers must survive), and re-downloadable
-        // images don't belong in the user's backup.
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-        var directory = support.appendingPathComponent("ImageCache", isDirectory: true)
-        try? fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
-        var values = URLResourceValues()
-        values.isExcludedFromBackup = true
-        try? directory.setResourceValues(values)
-        cacheDirectory = directory
-
-        // The old cache lived in Documents (backed up) with per-launch keys; drop it.
-        let legacy = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-            .appendingPathComponent("ImageCache")
-        try? fileManager.removeItem(at: legacy)
-        
-        // Configure memory cache
-        memoryCache.countLimit = 100 // Maximum number of images in memory
-        memoryCache.totalCostLimit = 50 * 1024 * 1024 // 50MB memory limit
-        
-        // Clean up old cache on init
-        Task {
-            await cleanupExpiredCache()
-        }
-        
-        // Listen for memory warnings
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.memoryCache.removeAllObjects()
-        }
-    }
-    
-    // MARK: - Public Methods
-    
-    /// Retrieves an image from cache or downloads it if not available
-    func getImage(for url: String) async throws -> UIImage? {
-        // Check memory cache first
-        if let cachedImage = memoryCache.object(forKey: NSString(string: url)) {
-            return cachedImage
-        }
-        
-        // Check disk cache
-        if let diskImage = await loadImageFromDisk(url: url) {
-            // Store in memory cache for faster access
-            memoryCache.setObject(diskImage, forKey: NSString(string: url))
-            return diskImage
-        }
-        
-        // Download and cache the image
-        return try await downloadAndCacheImage(url: url)
-    }
-    
-    /// Preloads an image into cache without returning it
-    func preloadImage(for url: String) {
-        Task {
-            do {
-                _ = try await getImage(for: url)
-            } catch {
-                print("⚠️ [ImageCacheManager] Failed to preload image for URL: \(url) - \(error)")
-            }
-        }
-    }
-    
-    /// Clears all cached images
-    func clearCache() async {
-        memoryCache.removeAllObjects()
-        try? fileManager.removeItem(at: cacheDirectory)
-        try? fileManager.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-    }
-    
-    /// Gets the current cache size in bytes
-    func getCacheSize() async -> Int {
-        return await calculateDirectorySize(cacheDirectory)
-    }
-    
-    // MARK: - Private Methods
-    
-    private func downloadAndCacheImage(url: String) async throws -> UIImage? {
-        guard let imageURL = CoverArtURL.display(url) else {
-            throw NSError(domain: "ImageCache", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"])
-        }
-        
-        // Download the image
-        let (data, _) = try await URLSession.shared.data(from: imageURL)
-        
-        guard let image = UIImage(data: data) else {
-            throw NSError(domain: "ImageCache", code: 422, userInfo: [NSLocalizedDescriptionKey: "Invalid image data"])
-        }
-        
-        // Save to disk cache
-        await saveImageToDisk(image: image, url: url)
-        
-        // Store in memory cache
-        memoryCache.setObject(image, forKey: NSString(string: url))
-        
-        return image
-    }
-    
-    private func loadImageFromDisk(url: String) async -> UIImage? {
-        let cacheKey = hashString(url)
-        let fileURL = cacheDirectory.appendingPathComponent("\(cacheKey).jpg")
-        
-        guard fileManager.fileExists(atPath: fileURL.path) else {
-            return nil
-        }
-        
-        // Check if file is not too old
-        do {
-            let attributes = try fileManager.attributesOfItem(atPath: fileURL.path)
-            if let modificationDate = attributes[.modificationDate] as? Date,
-               Date().timeIntervalSince(modificationDate) > maxCacheAge {
-                try? fileManager.removeItem(at: fileURL)
-                return nil
-            }
-        } catch {
-            return nil
-        }
-        
-        // Load and return the image
-        guard let data = try? Data(contentsOf: fileURL),
-              let image = UIImage(data: data) else {
-            // Remove corrupted file
-            try? fileManager.removeItem(at: fileURL)
-            return nil
-        }
-
-        // Mark as recently used (expiry and size cleanup go by this date).
-        try? fileManager.setAttributes([.modificationDate: Date()], ofItemAtPath: fileURL.path)
-        return image
-    }
-    
-    private func saveImageToDisk(image: UIImage, url: String) async {
-        guard let data = image.jpegData(compressionQuality: 0.8) else {
-            return
-        }
-        
-        let cacheKey = hashString(url)
-        let fileURL = cacheDirectory.appendingPathComponent("\(cacheKey).jpg")
-        
-        do {
-            try data.write(to: fileURL)
-        } catch {
-            print("⚠️ [ImageCacheManager] Failed to save image to disk: \(error)")
-        }
-        
-        // Check cache size and cleanup if needed
-        await cleanupCacheIfNeeded()
-    }
-    
-    private func cleanupCacheIfNeeded() async {
-        let currentSize = await calculateDirectorySize(cacheDirectory)
-        
-        if currentSize > maxCacheSize {
-            await cleanupOldestFiles()
-        }
-    }
-    
-    private func cleanupExpiredCache() async {
-        guard let files = try? fileManager.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: [.contentModificationDateKey]) else {
-            return
-        }
-        
-        let now = Date()
-        
-        for fileURL in files {
-            do {
-                let resourceValues = try fileURL.resourceValues(forKeys: [.contentModificationDateKey])
-                if let modificationDate = resourceValues.contentModificationDate,
-                   now.timeIntervalSince(modificationDate) > maxCacheAge {
-                    try fileManager.removeItem(at: fileURL)
-                }
-            } catch {
-                // Remove files we can't read
-                try? fileManager.removeItem(at: fileURL)
-            }
-        }
-    }
-    
-    private func cleanupOldestFiles() async {
-        guard let files = try? fileManager.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else {
-            return
-        }
-        
-        // Sort by modification date (oldest first)
-        let sortedFiles = files.compactMap { fileURL -> (URL, Date, Int)? in
-            do {
-                let resourceValues = try fileURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-                guard let modificationDate = resourceValues.contentModificationDate,
-                      let fileSize = resourceValues.fileSize else {
-                    return nil
-                }
-                return (fileURL, modificationDate, fileSize)
-            } catch {
-                return nil
-            }
-        }.sorted { $0.1 < $1.1 }
-        
-        var currentSize = await calculateDirectorySize(cacheDirectory)
-        let targetSize = maxCacheSize * 3 / 4 // Reduce to 75% of max size
-        
-        for (fileURL, _, fileSize) in sortedFiles {
-            if currentSize <= targetSize {
-                break
-            }
-            
-            try? fileManager.removeItem(at: fileURL)
-            currentSize -= fileSize
-        }
-    }
-    
-    private func calculateDirectorySize(_ directory: URL) async -> Int {
-        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey]) else {
-            return 0
-        }
-        
-        var totalSize = 0
-        for fileURL in files {
-            if let resourceValues = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
-               let fileSize = resourceValues.fileSize {
-                totalSize += fileSize
-            }
-        }
-        
-        return totalSize
-    }
-    
-    /// Stable file name for a URL. (`String.hashValue` changes every launch,
-    /// which made every relaunch miss the disk cache — SNX-30.)
-    private func hashString(_ string: String) -> String {
-        SHA256.hash(data: Data(string.utf8)).map { String(format: "%02x", $0) }.joined()
-    }
-}
-
 // MARK: - Offline Cache Manager
 @MainActor
 class OfflineCacheManager {
@@ -648,6 +398,8 @@ class SonexDBManager {
     let supabase: SupabaseClient
      let cacheManager = OfflineCacheManager.shared
     private let imageCacheManager = ImageCacheManager.shared
+    /// Last collection-wide cover prefetch (BUG-33), to run it at most every 10 min.
+    var lastCoverPrefetch: Date?
     private let networkMonitor = NWPathMonitor()
     private let networkQueue = DispatchQueue(label: "NetworkMonitor")
     
@@ -741,9 +493,12 @@ class SonexDBManager {
                 let wasOnline = self?.isOnline ?? false
                 self?.isOnline = path.status == .satisfied
                 
-                // If we just came online, process pending operations
+                // If we just came online (this includes the first update at
+                // launch, since `isOnline` starts false), process pending
+                // operations and make sure every cover is saved for offline.
                 if !wasOnline && self?.isOnline == true {
                     await self?.processPendingOperationsIfOnline()
+                    await self?.prefetchCollectionCovers()
                 }
             }
         }
@@ -964,6 +719,9 @@ class SonexDBManager {
     private func updateSessionCache(_ session: Session) async {
         self.currentSession = session
         self.isAuthenticated = true
+        // Whichever comes second, sign-in or the network, starts the cover
+        // prefetch (BUG-33); the other call returns early.
+        Task { await prefetchCollectionCovers() }
     }
     
     /// Clear all cache when user signs out
@@ -997,6 +755,15 @@ class SonexDBManager {
             do {
                 let session = try await supabase.auth.session
                 await updateSessionCache(session)
+            } catch let error as URLError {
+                // Offline launch with an expired access token: the refresh
+                // can't reach the server, but the user is still signed in.
+                // Keep the stored session and every offline cache (covers
+                // included, BUG-33); the token refreshes once back online.
+                print("📱 [checkCurrentSession] Offline, keeping stored session: \(error.code)")
+                if let stored = supabase.auth.currentSession {
+                    await updateSessionCache(stored)
+                }
             } catch {
                 await clearSessionCache()
             }
@@ -4037,14 +3804,37 @@ extension SonexDBManager {
         }
     }
     
-    /// Preloads cover art images for a list of vinyl entries
+    /// Saves these records' covers to disk for offline use (not into memory;
+    /// screens decode what they show).
     func preloadCoverArt(for vinylEntries: [VinylEntry]) {
-        Task {
-            for vinyl in vinylEntries {
-                if let coverArtUrl = vinyl.coverArtUrl, !coverArtUrl.isEmpty {
-                    imageCacheManager.preloadImage(for: coverArtUrl)
-                }
-            }
+        let urls = vinylEntries.compactMap(\.coverArtUrl)
+        Task { await imageCacheManager.prefetchToDisk(urls) }
+    }
+
+
+
+    /// BUG-33: covers used to be saved only when a screen showed them, so
+    /// records never opened had no cover offline. One query for every cover
+    /// URL the user owns, then any missing file is downloaded in the
+    /// background (at most once every 10 minutes).
+    func prefetchCollectionCovers() async {
+        guard isOnline, isAuthenticated else { return }
+        if let last = lastCoverPrefetch, Date().timeIntervalSince(last) < 600 { return }
+        lastCoverPrefetch = Date()
+        struct CoverRow: Decodable { let cover_art_url: String? }
+        do {
+            let ownerId = try await getCurrentSonexUserId()
+            let rows: [CoverRow] = try await supabase
+                .from("vinyl_entries")
+                .select("cover_art_url")
+                .eq("owner_id", value: ownerId)
+                .not("cover_art_url", operator: .is, value: "null")
+                .execute()
+                .value
+            await imageCacheManager.prefetchToDisk(rows.compactMap(\.cover_art_url))
+        } catch {
+            lastCoverPrefetch = nil
+            print("⚠️ [prefetchCollectionCovers] \(error)")
         }
     }
     
@@ -4545,7 +4335,8 @@ struct CachedAsyncImageView<Placeholder: View>: View {
     
     var body: some View {
         Group {
-            if let image = image {
+            // Covers already in memory draw on the first frame (no placeholder flash).
+            if let image = image ?? url.flatMap({ ImageCacheManager.shared.memoryImage(for: $0) }) {
                 Image(uiImage: image)
                     .resizable()
             } else if isLoading {

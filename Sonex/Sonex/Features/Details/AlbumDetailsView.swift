@@ -1115,22 +1115,11 @@ struct AlbumDetailsView: View {
         }
         
         do {
-            // Check if there's an existing cover art URL that needs to be removed from storage
-            if let existingUrl = vinyl.coverArtUrl,
-               !existingUrl.isEmpty,
-               isSupabaseStorageUrl(existingUrl) {
-                
-                print("🗑️ Removing existing cover art from storage: \(existingUrl)")
-                
-                do {
-                    try await SonexDBManager.shared.deleteCoverArtFromStorage(url: existingUrl)
-                    print("✅ Successfully removed existing cover art from storage")
-                } catch {
-                    print("⚠️ Warning: Failed to remove existing cover art from storage: \(error)")
-                    // Continue with upload even if deletion fails
-                }
-            }
-            
+            // Remember the old upload; it's removed only after the new cover is
+            // saved, so a failed upload never leaves the record pointing at a
+            // deleted file (BUG-34).
+            let previousUrl = vinyl.coverArtUrl
+
             print("☁️ [uploadCoverArt] Starting upload to storage...")
             
             // Create a temporary VinylRegistrationData for the upload function
@@ -1152,6 +1141,16 @@ struct AlbumDetailsView: View {
                 entryId: vinyl.id,
                 coverArtUrl: coverArtUrl
             )
+
+            if let previousUrl, !previousUrl.isEmpty, previousUrl != coverArtUrl,
+               isSupabaseStorageUrl(previousUrl) {
+                do {
+                    try await SonexDBManager.shared.deleteCoverArtFromStorage(url: previousUrl)
+                } catch {
+                    // Leaves an orphaned file at worst; the record is already correct.
+                    print("⚠️ [uploadCoverArt] Couldn't remove the previous cover: \(error)")
+                }
+            }
             
             // Force UI update by explicitly setting the cover art URL and refreshing AsyncImage
             await MainActor.run {

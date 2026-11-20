@@ -173,7 +173,7 @@ struct MakeOfferView: View {
 
             HStack(spacing: 14) {
                 // Cover art
-                AsyncImage(url: URL(string: targetRecord.coverArtUrl ?? "")) { phase in
+                CoverImage(url: targetRecord.coverArtUrl) { phase in
                     switch phase {
                     case .success(let image):
                         image.resizable().aspectRatio(1, contentMode: .fill)

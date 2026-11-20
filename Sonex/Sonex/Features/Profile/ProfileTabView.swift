@@ -943,7 +943,7 @@ struct FollowingOverlayView: View {
                 .onAppear {
                     print("FollowingOverlayView: Showing loading state")
                 }
-            } else if let errorMessage = errorMessage {
+            } else if let errorMessage = errorMessage, following.isEmpty {
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 48))
@@ -1033,7 +1033,10 @@ struct FollowingOverlayView: View {
     
     @MainActor
     private func loadFollowing() async {
-        isLoading = true
+        // BUG-08: only the first load swaps the list for a spinner. Replacing
+        // it on a refresh (UserDetailsView triggers stats refreshes) removed
+        // the NavigationLink and popped the profile that was just opened.
+        isLoading = following.isEmpty
         errorMessage = nil
         
         print("FollowingOverlayView: Starting to load following...")
@@ -1274,7 +1277,7 @@ struct FollowersOverlayView: View {
                             Text("Loading followers...")
                                 .foregroundStyle(.white.opacity(0.6))
                         }
-                    } else if let errorMessage = errorMessage {
+                    } else if let errorMessage = errorMessage, followers.isEmpty {
                     VStack(spacing: 16) {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.system(size: 48))
@@ -1344,6 +1347,9 @@ struct FollowersOverlayView: View {
                                 }
                                 .font(.caption)
                                 .foregroundStyle(Color.green)
+                                // BUG-08: in a List row, plain buttons fire on any tap in
+                                // the row, so opening the profile also toggled the follow.
+                                .buttonStyle(.borderless)
                             } else {
                                 Button("Follow Back") {
                                     Task {
@@ -1352,6 +1358,9 @@ struct FollowersOverlayView: View {
                                 }
                                 .font(.caption)
                                 .foregroundStyle(Color.sonexAmber)
+                                // BUG-08: in a List row, plain buttons fire on any tap in
+                                // the row, so opening the profile also toggled the follow.
+                                .buttonStyle(.borderless)
                             }
                         }
                         .padding(.vertical, 4)
@@ -1396,7 +1405,7 @@ struct FollowersOverlayView: View {
     
     @MainActor
     private func loadFollowers() async {
-        isLoading = true
+        isLoading = followers.isEmpty // BUG-08 (see FollowingOverlayView)
         errorMessage = nil
         
         do {
