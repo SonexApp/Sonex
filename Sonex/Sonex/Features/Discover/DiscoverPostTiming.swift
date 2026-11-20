@@ -10,14 +10,14 @@ import Foundation
 import SonexShared
 
 extension DiscoverPost {
-    /// "Sat, Nov 22 · 8:00 PM", "Happening now · until 11:00 PM",
+    /// "Sat, Nov 22 at 8:00 PM", "Now · until 11:00 PM" (fits a profile card),
     /// "Ends in 2 hours", or nil (venues, or no time stored).
     func timingLabel(now: Date = Date()) -> String? {
         if type.isPermanentVenue { return nil }
         if let start = startDate {
             if start > now { return Self.eventDate(start) }
             if let end = endDate, end > now {
-                return "Happening now · until \(end.formatted(date: .omitted, time: .shortened))"
+                return "Now · until \(end.formatted(date: .omitted, time: .shortened))"
             }
             return "Ended"
         }

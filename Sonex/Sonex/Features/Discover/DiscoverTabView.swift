@@ -237,7 +237,10 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
             }
         }
         pendingRefresh?.cancel()
-        await channel.unsubscribe()
+        // Remove, not just unsubscribe: the client caches channels by topic, and
+        // re-joining the cached one after sign-out / sign-in stopped delivering
+        // events (simulator, Nov 20).
+        await dbManager.supabase.removeChannel(channel)
     }
     
     func createDiscoverPost(
@@ -430,6 +433,7 @@ struct DiscoverPostDetailView: View {
     @State private var dbManager = SonexDBManager.shared
     @State private var userRSVP: EventRSVP?
     @State private var rsvpCount = 0
+    @State private var goingCount = 0
     @State private var isLoadingRSVP = false
     @State private var linkedCrate: CrateWithCount?
     @State private var linkedRecord: VinylEntry?
@@ -826,7 +830,8 @@ struct DiscoverPostDetailView: View {
                 Spacer()
                 
                 if rsvpCount > 0 {
-                    Text("\(rsvpCount) interested")
+                    // Going and interested counted separately (BUG-38).
+                    Text(rsvpSummary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
                         .background(.secondary.opacity(0.2))
@@ -921,11 +926,21 @@ struct DiscoverPostDetailView: View {
         }
     }
     
+    private var rsvpSummary: String {
+        let interested = rsvpCount - goingCount
+        switch (goingCount, interested) {
+        case (0, _): return "\(interested) interested"
+        case (_, 0): return "\(goingCount) going"
+        default: return "\(goingCount) going · \(interested) interested"
+        }
+    }
+
     private func loadRSVPCount() async {
         do {
             let rsvps = try await dbManager.fetchRSVPs(for: post.id)
             await MainActor.run {
                 rsvpCount = rsvps.filter { $0.status != .notGoing }.count
+                goingCount = rsvps.filter { $0.status == .going }.count
             }
         } catch {
             print("Failed to load RSVP count: \(error)")
@@ -1144,7 +1159,7 @@ struct RecordPreviewCard: View {
                         .lineLimit(1)
                     
                     if let year = record.year {
-                        Text("\(year)")
+                        Text(String(year)) // not "2,021" (BUG-37)
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -1213,7 +1228,7 @@ struct RecordDetailView: View {
                             }
                             
                             if let year = record.year {
-                                Text("\(year)")
+                                Text(String(year)) // not "2,021" (BUG-37)
                                     .font(.subheadline)
                                     .foregroundColor(.secondary)
                             }
@@ -2610,6 +2625,10 @@ struct DiscoverTabView: View {
                 }
             }
             .task { await viewModel.listenForPostChanges() }
+            .onReceive(NotificationCenter.default.publisher(for: .discoverPostRemoved)) { note in
+                guard let id = note.object as? String else { return }
+                viewModel.discoverPosts.removeAll { $0.id == id }
+            }
             // Re-evaluate expired pins every 60 seconds while the view is on screen.
             .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
                 // Triggering a server refresh also prunes server-side expired posts.
@@ -3048,7 +3067,7 @@ struct RecordSelectionSheet: View {
                                         .lineLimit(1)
                                     
                                     if let year = record.year {
-                                        Text("\(year)")
+                                        Text(String(year)) // not "2,021" (BUG-37)
                                             .font(.caption)
                                             .foregroundColor(.secondary)
                                     }

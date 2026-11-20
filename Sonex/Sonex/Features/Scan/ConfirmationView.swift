@@ -142,7 +142,7 @@ struct ConfirmationView: View {
                 
             if let year = vinyl.year {
                 HStack(spacing: 16) {
-                    Text("\(year)")
+                    Text(String(year)) // not "2,021" (BUG-37)
                         .font(.caption)
                         .foregroundStyle(.white.opacity(0.7))
             }

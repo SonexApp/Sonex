@@ -47,6 +47,8 @@ struct LiveChange: Sendable {
 extension Notification.Name {
     /// Posted on the main thread with a `LiveChange` as the object.
     static let liveUserChange = Notification.Name("liveUserChange")
+    /// Your own Discover post was deleted; object is its id.
+    static let discoverPostRemoved = Notification.Name("discoverPostRemoved")
 }
 
 @MainActor

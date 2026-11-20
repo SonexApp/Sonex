@@ -2649,6 +2649,8 @@ extension SonexDBManager {
                 .execute()
             
             print("✅ [deactivateDiscoverPost] Successfully deactivated discover post")
+            // Drop the pin right away, wherever the delete came from (Nov 20).
+            NotificationCenter.default.post(name: .discoverPostRemoved, object: postId)
             
         } catch {
             print("❌ [deactivateDiscoverPost] Failed to deactivate discover post: \(error)")
