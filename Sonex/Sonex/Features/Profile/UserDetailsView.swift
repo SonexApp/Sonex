@@ -637,15 +637,16 @@ struct UserDiscoverPostPreviewCard: View {
                 }
                 
                 // Time since created
-                if let createdAt = post.createdAt {
+                if let timing = post.timingLabel() {
                     HStack(spacing: 4) {
-                        Image(systemName: "clock")
+                        Image(systemName: post.timingIcon)
                             .font(.caption2)
                             .foregroundStyle(.white.opacity(0.5))
-                        
-                        Text(timeAgoString(from: createdAt))
+
+                        Text(timing)
                             .font(.caption2)
                             .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
                     }
                 }
             }
@@ -657,27 +658,6 @@ struct UserDiscoverPostPreviewCard: View {
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
-        }
-    }
-    
-    private func timeAgoString(from dateString: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        guard let date = formatter.date(from: dateString) else {
-            return "Unknown"
-        }
-        
-        let now = Date()
-        let timeInterval = now.timeIntervalSince(date)
-        
-        if timeInterval < 3600 { // Less than 1 hour
-            let minutes = Int(timeInterval / 60)
-            return "\(minutes)m ago"
-        } else if timeInterval < 86400 { // Less than 1 day
-            let hours = Int(timeInterval / 3600)
-            return "\(hours)h ago"
-        } else { // 1 day or more
-            let days = Int(timeInterval / 86400)
-            return "\(days)d ago"
         }
     }
 }
@@ -747,6 +727,19 @@ struct UserRSVPPostPreviewCard: View {
                             .foregroundStyle(.white.opacity(0.5))
                         
                         Text(address)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
+                    }
+                }
+
+                if let timing = postWithRSVP.post.timingLabel() {
+                    HStack(spacing: 4) {
+                        Image(systemName: postWithRSVP.post.timingIcon)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.5))
+
+                        Text(timing)
                             .font(.caption2)
                             .foregroundStyle(.white.opacity(0.5))
                             .lineLimit(1)

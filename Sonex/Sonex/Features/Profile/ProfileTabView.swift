@@ -405,17 +405,18 @@ struct ProfileTabView: View {
         .onReceive(NotificationCenter.default.publisher(for: .userStatsDidChange)) { _ in
             Task {
                 await loadUserStats()
+                await loadUserDiscoverPosts() // a post deleted from its details screen
             }
         }
         // SNX-17: every tab stays alive in TabContentRouter's ZStack, so
         // .onAppear only fires once. Refresh whenever the Profile tab is shown
         // and when the app returns to the foreground on it.
         .onChange(of: router.selectedTab) { _, tab in
-            if tab == .profile { Task { await loadUserStats() } }
+            if tab == .profile { Task { await refreshProfileTab() } }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active && router.selectedTab == .profile {
-                Task { await loadUserStats() }
+                Task { await refreshProfileTab() }
             }
         }
         // Someone followed or unfollowed you → refresh the counts right away
@@ -478,6 +479,13 @@ struct ProfileTabView: View {
     }
     
     @MainActor
+    /// Stats plus posts and RSVPs, so expired ones drop off (owner, Nov 20).
+    private func refreshProfileTab() async {
+        await loadUserStats()
+        await loadUserDiscoverPosts()
+        await loadUserRSVPPosts()
+    }
+
     private func loadUserDiscoverPosts() async {
         guard dbManager.isAuthenticated else {
             userDiscoverPosts = []
@@ -2116,16 +2124,17 @@ struct DiscoverPostPreviewCard: View {
                     }
                 }
                 
-                // Time since created
-                if let createdAt = post.createdAt {
+                // Event date, or when a crate drop / scouting post comes down.
+                if let timing = post.timingLabel() {
                     HStack(spacing: 4) {
-                        Image(systemName: "clock")
+                        Image(systemName: post.timingIcon)
                             .font(.caption2)
                             .foregroundStyle(.white.opacity(0.5))
-                        
-                        Text(timeAgoString(from: createdAt))
+
+                        Text(timing)
                             .font(.caption2)
                             .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
                     }
                 }
             }
@@ -2148,27 +2157,6 @@ struct DiscoverPostPreviewCard: View {
             }
             
             Button("Cancel", role: .cancel) { }
-        }
-    }
-    
-    private func timeAgoString(from dateString: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        guard let date = formatter.date(from: dateString) else {
-            return "Unknown"
-        }
-        
-        let now = Date()
-        let timeInterval = now.timeIntervalSince(date)
-        
-        if timeInterval < 3600 { // Less than 1 hour
-            let minutes = Int(timeInterval / 60)
-            return "\(minutes)m ago"
-        } else if timeInterval < 86400 { // Less than 1 day
-            let hours = Int(timeInterval / 3600)
-            return "\(hours)h ago"
-        } else { // 1 day or more
-            let days = Int(timeInterval / 86400)
-            return "\(days)d ago"
         }
     }
 }
@@ -2246,6 +2234,19 @@ struct DiscoverPostRSVPCard: View {
                     }
                 }
                 
+                if let timing = postWithRSVP.post.timingLabel() {
+                    HStack(spacing: 4) {
+                        Image(systemName: postWithRSVP.post.timingIcon)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.5))
+
+                        Text(timing)
+                            .font(.caption2)
+                            .foregroundStyle(.white.opacity(0.5))
+                            .lineLimit(1)
+                    }
+                }
+
                 // Remove RSVP Button
                 Button {
                     onRemoveRSVP()

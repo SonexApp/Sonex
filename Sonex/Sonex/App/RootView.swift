@@ -55,9 +55,16 @@ struct RootView: View {
             showingTermsAcceptance = await dbManager.needsTermsAcceptance()
             await PushNotifications.shared.enable()
             await LiveUpdates.shared.start() // OPS-01: one live channel per session
+            await UnreadExchanges.shared.load()
         }
         .onChange(of: scenePhase) { _, phase in
             LiveUpdates.shared.handle(phase)
+            if phase == .active { UnreadExchanges.shared.refresh() }
+        }
+        // SNX-69: any exchange or message change can change the unread counts.
+        .onReceive(NotificationCenter.default.publisher(for: .liveUserChange)) { note in
+            guard let change = note.object as? LiveChange, change.table != .friendships else { return }
+            UnreadExchanges.shared.refresh()
         }
         .fullScreenCover(isPresented: $showingTermsAcceptance) {
             TermsAcceptanceView { showingTermsAcceptance = false }
@@ -71,6 +78,7 @@ struct RootView: View {
         .onChange(of: dbManager.isAuthenticated) { _, isAuthenticated in
             if !isAuthenticated {
                 Task { await LiveUpdates.shared.stop() }
+                UnreadExchanges.shared.reset()
                 router.navigate(to: .collection)
             }
         }

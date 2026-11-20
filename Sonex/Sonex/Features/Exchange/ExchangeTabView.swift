@@ -86,6 +86,7 @@ final class ExchangeTabViewModel {
 // MARK: - Root View
 
 struct ExchangeTabView: View {
+    private let unread = UnreadExchanges.shared
     @State private var vm = ExchangeTabViewModel()
     @State private var showingQuickSwap = false
     @State private var navigationPath = NavigationPath()
@@ -152,6 +153,7 @@ struct ExchangeTabView: View {
                 guard let change = note.object as? LiveChange, change.table != .friendships else { return }
                 Task { await vm.loadActiveExchanges() }
             }
+            .task(id: vm.activeExchanges.map(\.id)) { await unread.load() }
             .onChange(of: router.selectedTab) { _, tab in
                 if tab == .exchange { Task { await vm.loadActiveExchanges() } }
             }
@@ -187,7 +189,8 @@ struct ExchangeTabView: View {
                         ActiveExchangeRow(
                             exchange: exchange,
                             counterparty: vm.counterpartyCache[exchange.id],
-                            currentUserId: vm.currentSonexUserId
+                            currentUserId: vm.currentSonexUserId,
+                            unread: unread.count(for: exchange.id)
                         )
                     }
                     .buttonStyle(.plain)
@@ -287,6 +290,8 @@ private struct ActiveExchangeRow: View {
     let exchange: Exchange
     let counterparty: SonexUser?
     let currentUserId: String?
+    /// Unread messages / offer updates (SNX-69).
+    var unread: Int = 0
 
     var body: some View {
         HStack(spacing: 12) {
@@ -296,7 +301,7 @@ private struct ActiveExchangeRow: View {
             // Info
             VStack(alignment: .leading, spacing: 4) {
                 Text(counterpartyName)
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.system(size: 15, weight: unread > 0 ? .bold : .semibold))
                     .foregroundStyle(.white)
 
                 Text(subtitleText)
@@ -317,6 +322,8 @@ private struct ActiveExchangeRow: View {
                         .foregroundStyle(Color.sonexAmber)
                 }
             }
+
+            UnreadBadge(count: unread)
 
             Image(systemName: "chevron.right")
                 .font(.system(size: 12, weight: .semibold))

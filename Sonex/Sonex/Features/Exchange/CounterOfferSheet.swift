@@ -116,12 +116,13 @@ struct CounterOfferSheet: View {
                 Color.sonexCharcoal.ignoresSafeArea()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 24) {
-                        recordSection
-                        if vm.isSeller && vm.hasTheirRecord { theirRecordToggle }
+                        // Cash first, then records (owner, Nov 20).
                         CashAmountField(
                             text: $vm.cashText,
                             label: vm.isSeller ? "Cash you're asking for (optional)" : "Cash you're adding (optional)"
                         )
+                        recordSection
+                        if vm.isSeller && vm.hasTheirRecord { theirRecordToggle }
                         footer
                     }
                     .padding(.horizontal, 20)

@@ -44,17 +44,6 @@ struct ScanTabView: View {
                 handleScannedTag(tagHash)
             }
         }
-        .onAppear {
-            
-            // Print debug info to console
-            print(nfcManager.getAvailabilityInfo())
-            
-            // Additional debugging
-            print("📱 Device Debug:")
-            print("  Model: \(UIDevice.current.model)")
-            print("  System: \(UIDevice.current.systemVersion)")
-            print("  Is Simulator: \(nfcManager.isSimulator)")
-        }
         .sheet(isPresented: $showingRegistrationFlow) {
             registrationFlowSheet
         }
@@ -63,12 +52,12 @@ struct ScanTabView: View {
     @ViewBuilder
     private var headerSection: some View {
         VStack(spacing: 8) {
-            Text("Ready to Register")
+            Text("Add a Record")
                 .font(.title2)
                 .fontWeight(.semibold)
                 .foregroundStyle(.white)
             
-            Text("Scan blank Spin Tags to register new vinyl records, or register vinyl without tags. Already registered tags will open album details automatically when tapped outside the app.")
+            Text("Scan a blank Spin Tag to add a record.")
                 .font(.subheadline)
                 .foregroundStyle(.white.opacity(0.7))
                 .multilineTextAlignment(.center)
@@ -208,26 +197,10 @@ struct ScanTabView: View {
             }
             
             if !nfcManager.isAvailable {
-                VStack(spacing: 4) {
-                    if nfcManager.isSimulator {
-                        Text("NFC testing requires a physical device")
-                            .font(.caption)
-                            .foregroundStyle(.orange)
-                    } else {
-                        Text("NFC is not available on this device")
-                            .font(.caption)
-                            .foregroundStyle(.red)
-                        
-                        Text("Check NFC settings and app permissions")
-                            .font(.caption2)
-                            .foregroundStyle(.red.opacity(0.7))
-                    }
-                }
-                .multilineTextAlignment(.center)
-            } else if nfcManager.isAvailable && !nfcManager.isScanning {
-                Text("Ready to scan NFC tags")
+                Text("Spin Tags need an iPhone with NFC")
                     .font(.caption)
-                    .foregroundStyle(.green)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .multilineTextAlignment(.center)
             }
         }
         .padding(.horizontal, 32)

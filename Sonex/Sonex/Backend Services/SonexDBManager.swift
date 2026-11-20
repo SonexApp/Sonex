@@ -2294,6 +2294,8 @@ extension SonexDBManager {
                 .select(DiscoverPost.selectWithLocation)
                 .eq("author_id", value: sonexUserId)
                 .eq("active", value: true)
+                // Expired posts drop off the profile (owner, Nov 20).
+                .or("expires_at.is.null,expires_at.gt.\(Date().ISO8601Format())")
                 .order("created_at", ascending: false)
                 .limit(20)
                 .execute()
@@ -2345,6 +2347,7 @@ extension SonexDBManager {
                         active,
                         created_at,
                         expires_at,
+                        starts_at,
                         crate_id,
                         record_id,
                         discover_post_locations(address, latitude, longitude)
@@ -2361,8 +2364,9 @@ extension SonexDBManager {
             let rsvpResponses = try decoder.decode([RSVPWithDiscoverPost].self, from: data)
             
             // Convert to DiscoverPostWithRSVP objects
+            // Upcoming and ongoing only, soonest first (owner, Nov 20).
             let postsWithRSVPs = rsvpResponses.compactMap { response -> DiscoverPostWithRSVP? in
-                guard let post = response.discoverPost else { return nil }
+                guard let post = response.discoverPost, !post.isExpired() else { return nil }
                 
                 return DiscoverPostWithRSVP(
                     post: post,
@@ -2372,7 +2376,9 @@ extension SonexDBManager {
             }
             
             print("✅ [fetchUserRSVPDiscoverPosts] Fetched \(postsWithRSVPs.count) RSVP discover posts")
-            return postsWithRSVPs
+            return postsWithRSVPs.sorted {
+                ($0.post.startDate ?? $0.post.endDate ?? .distantFuture) < ($1.post.startDate ?? $1.post.endDate ?? .distantFuture)
+            }
             
         } catch {
             print("❌ [fetchUserRSVPDiscoverPosts] Failed to fetch RSVP discover posts: \(error)")
@@ -2400,6 +2406,7 @@ extension SonexDBManager {
                 .select(DiscoverPost.selectWithLocation)
                 .eq("author_id", value: userId)
                 .eq("active", value: true)
+                .or("expires_at.is.null,expires_at.gt.\(Date().ISO8601Format())")
                 .order("created_at", ascending: false)
                 .limit(20)
                 .execute()
@@ -2459,8 +2466,9 @@ extension SonexDBManager {
                 .value
             
             // Convert to DiscoverPostWithRSVP objects
+            // Upcoming and ongoing only, soonest first (owner, Nov 20).
             let postsWithRSVPs = rsvpResponses.compactMap { response -> DiscoverPostWithRSVP? in
-                guard let post = response.discoverPost else { return nil }
+                guard let post = response.discoverPost, !post.isExpired() else { return nil }
                 
                 return DiscoverPostWithRSVP(
                     post: post,
@@ -2470,7 +2478,9 @@ extension SonexDBManager {
             }
             
             print("✅ [fetchUserRSVPDiscoverPosts] Fetched \(postsWithRSVPs.count) RSVP discover posts for user")
-            return postsWithRSVPs
+            return postsWithRSVPs.sorted {
+                ($0.post.startDate ?? $0.post.endDate ?? .distantFuture) < ($1.post.startDate ?? $1.post.endDate ?? .distantFuture)
+            }
             
         } catch {
             print("❌ [fetchUserRSVPDiscoverPosts] Failed to fetch RSVP discover posts for user: \(error)")
@@ -2520,6 +2530,7 @@ extension SonexDBManager {
         address: String? = nil,
         metadata: [String: SonexShared.AnyCodable]? = nil,
         expiresAt: Date? = nil,
+        startsAt: Date? = nil,
         recordId: String? = nil
     ) async throws -> DiscoverPost {
         guard userID != nil else { throw SonexDBError.notAuthenticated }
@@ -2545,6 +2556,7 @@ extension SonexDBManager {
             let metadata: [String: SonexShared.AnyCodable]?
             let active: Bool
             let expires_at: String?
+            let starts_at: String?
             let crate_id: String?
             let record_id: String?
         }
@@ -2559,6 +2571,7 @@ extension SonexDBManager {
             metadata: finalMetadata,
             active: true,
             expires_at: expiresAt?.ISO8601Format(),
+            starts_at: startsAt?.ISO8601Format(),
             crate_id: crateId,
             record_id: recordId
         )

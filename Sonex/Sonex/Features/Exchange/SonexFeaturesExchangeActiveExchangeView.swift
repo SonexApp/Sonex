@@ -333,11 +333,21 @@ struct ActiveExchangeView: View {
             ReportSheet(target: .message, targetId: message.id,
                         subject: "message from @\(vm.counterparty?.username ?? "user")")
         }
-        .onAppear { PushNotifications.shared.visibleExchangeId = vm.exchange.id }
+        .onAppear {
+            PushNotifications.shared.visibleExchangeId = vm.exchange.id
+            // SNX-69: viewing the exchange reads it.
+            UnreadExchanges.shared.openExchangeId = vm.exchange.id
+            Task { await UnreadExchanges.shared.markRead(vm.exchange.id) }
+        }
         .onDisappear {
             if PushNotifications.shared.visibleExchangeId == vm.exchange.id {
                 PushNotifications.shared.visibleExchangeId = nil
             }
+            if UnreadExchanges.shared.openExchangeId == vm.exchange.id {
+                UnreadExchanges.shared.openExchangeId = nil
+            }
+            // Messages that arrived while it was open are read too.
+            Task { await UnreadExchanges.shared.markRead(vm.exchange.id) }
         }
         .toolbarColorScheme(.dark, for: .navigationBar)
         .alert("Error", isPresented: Binding(
@@ -391,7 +401,10 @@ struct ActiveExchangeView: View {
         // its thread changed; re-read just that part.
         .onReceive(NotificationCenter.default.publisher(for: .liveUserChange)) { note in
             guard let change = note.object as? LiveChange, change.exchangeId == exchange.id else { return }
-            Task { await vm.applyLiveChange(change) }
+            Task {
+                await vm.applyLiveChange(change)
+                if change.table == .messages { await UnreadExchanges.shared.markRead(exchange.id) }
+            }
         }
     }
 

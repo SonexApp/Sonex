@@ -10,6 +10,7 @@ import SwiftUI
 struct SonexDock: View {
     @Environment(TabRouter.self) private var router
     @Namespace private var dockNamespace
+    private let unread = UnreadExchanges.shared
 
     var body: some View {
         HStack(alignment: .bottom, spacing: 0) {
@@ -17,6 +18,7 @@ struct SonexDock: View {
                 StandardDockItem(
                     tab: tab,
                     isSelected: router.selectedTab == tab,
+                    showsDot: tab == .exchange && unread.total > 0,
                     namespace: dockNamespace,
                     onTap: { router.navigate(to: tab) }
                 )
@@ -45,6 +47,8 @@ struct SonexDock: View {
 private struct StandardDockItem: View {
     let tab: SonexTab
     let isSelected: Bool
+    /// Unread exchange activity (SNX-69).
+    var showsDot: Bool = false
     let namespace: Namespace.ID
     let onTap: () -> Void
 
@@ -69,6 +73,16 @@ private struct StandardDockItem: View {
                             isSelected ? Color.sonexAmber : Color.white.opacity(0.45)
                         )
                         .frame(width: 44, height: 28)
+                        .overlay(alignment: .topTrailing) {
+                            if showsDot {
+                                Circle()
+                                    .fill(Color.sonexAmber)
+                                    .frame(width: 9, height: 9)
+                                    .overlay(Circle().strokeBorder(Color.sonexCharcoal, lineWidth: 1.5))
+                                    .offset(x: -4, y: 1)
+                                    .accessibilityLabel("Unread exchange updates")
+                            }
+                        }
                 }
 
                 Text(tab.label)

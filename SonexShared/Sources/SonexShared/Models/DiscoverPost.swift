@@ -11,7 +11,11 @@ public struct DiscoverPost: Codable, Identifiable, Equatable {
     public var address: String?
     public var metadata: [String: AnyCodable]?
     public var active: Bool
+    /// When the post stops showing (crate drop / scouting: its lifetime;
+    /// events: when the event ends).
     public var expiresAt: String?
+    /// Events only: when it starts (nil for other types).
+    public var startsAt: String?
     public let createdAt: String?
     public let latitude: Double?
     public let longitude: Double?
@@ -36,6 +40,7 @@ public struct DiscoverPost: Codable, Identifiable, Equatable {
         case privateLocation = "discover_post_locations"
         case authorId  = "author_id"
         case expiresAt = "expires_at"
+        case startsAt  = "starts_at"
         case createdAt = "created_at"
         case crateId = "crate_id"
         case recordId = "record_id"
@@ -54,6 +59,28 @@ extension DiscoverPost {
     /// The most precise coordinate this viewer may see.
     public var visibleLatitude: Double? { privateLocation?.latitude ?? latitude }
     public var visibleLongitude: Double? { privateLocation?.longitude ?? longitude }
+}
+
+// MARK: - Timing
+
+extension DiscoverPost {
+    private static func parseDate(_ s: String?) -> Date? {
+        guard let s else { return nil }
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let d = f.date(from: s) { return d }
+        f.formatOptions = [.withInternetDateTime]
+        return f.date(from: s)
+    }
+
+    public var startDate: Date? { Self.parseDate(startsAt) }
+    public var endDate: Date? { Self.parseDate(expiresAt) }
+
+    /// Past its end time (posts without one never expire).
+    public func isExpired(at now: Date = Date()) -> Bool {
+        guard let end = endDate else { return false }
+        return end <= now
+    }
 }
 
 // MARK: - Venue details

@@ -1,0 +1,36 @@
+//
+//  DiscoverPostTiming.swift
+//  Sonex
+//
+//  One wording for "when" on Discover posts (owner, Nov 20): events show
+//  their date, crate drops and scouting posts show when they come down.
+//
+
+import Foundation
+import SonexShared
+
+extension DiscoverPost {
+    /// "Sat, Nov 22 · 8:00 PM", "Happening now · until 11:00 PM",
+    /// "Ends in 2 hours", or nil (venues, or no time stored).
+    func timingLabel(now: Date = Date()) -> String? {
+        if type.isPermanentVenue { return nil }
+        if let start = startDate {
+            if start > now { return Self.eventDate(start) }
+            if let end = endDate, end > now {
+                return "Happening now · until \(end.formatted(date: .omitted, time: .shortened))"
+            }
+            return "Ended"
+        }
+        if let end = endDate {
+            return end > now ? "Ends \(end.formatted(.relative(presentation: .named)))" : "Ended"
+        }
+        return nil
+    }
+
+    /// SF Symbol for `timingLabel`.
+    var timingIcon: String { startDate != nil ? "calendar" : "clock" }
+
+    static func eventDate(_ date: Date) -> String {
+        date.formatted(.dateTime.weekday(.abbreviated).month(.abbreviated).day().hour().minute())
+    }
+}

@@ -72,9 +72,9 @@ extension DiscoverPostType {
     /// Returns whether this type supports crate linking
     var supportsCrateLinking: Bool {
         switch self {
-        case .crateDrop, .recordSwap, .scouting:
+        case .crateDrop, .recordSwap, .scouting, .djSet:
             return true
-        case .collectionSale, .djSet, .recordStore, .listeningSpace, .dancingBar, .event:
+        case .collectionSale, .recordStore, .listeningSpace, .dancingBar, .event:
             return false
         }
     }
@@ -245,6 +245,7 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
         title: String?,
         description: String?,
         expiresAt: Date?,
+        startsAt: Date? = nil,
         location: SonexLocation? = nil,
         address: String? = nil,
         metadata: [String: SonexShared.AnyCodable]? = nil,
@@ -271,6 +272,7 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
             address: resolvedAddress,
             metadata: metadata,
             expiresAt: expiresAt,
+            startsAt: startsAt,
             recordId: recordId
         )
         
@@ -302,13 +304,7 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
         // Permanent venues don't expire.
         if post.type.isPermanentVenue { return false }
         
-        guard let expiresAtString = post.expiresAt,
-              let expirationDate = ISO8601DateFormatter().date(from: expiresAtString) else {
-            // No expiry string — treat as still active.
-            return false
-        }
-        
-        return expirationDate <= Date()
+        return post.isExpired()
     }
     
     /// Posts that are active, not expired, and match the current type filter.
@@ -446,11 +442,21 @@ struct DiscoverPostDetailView: View {
     @State private var actionError: String?
     @State private var viewerId: String?
     @State private var showingReport = false
+    @State private var authorName: String?
+    @State private var showingDeleteConfirm = false
+    @State private var isDeleting = false
 
     /// Other people's posts can be reported (SNX-29).
     private var canReport: Bool {
         guard let viewerId else { return false }
         return post.authorId != viewerId
+    }
+
+    /// The signed-in user wrote this post: they can delete it, and they see
+    /// its expiry (owner, Nov 20).
+    private var isAuthor: Bool {
+        guard let viewerId, let authorId = post.authorId else { return false }
+        return authorId == viewerId
     }
     
     var body: some View {
@@ -506,16 +512,23 @@ struct DiscoverPostDetailView: View {
                         dismiss()
                     }
                 }
-                if canReport {
+                if canReport || isAuthor {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu {
-                            Button { showingReport = true } label: {
-                                Label("Report Post", systemImage: "exclamationmark.bubble")
+                            if isAuthor {
+                                Button(role: .destructive) { showingDeleteConfirm = true } label: {
+                                    Label("Delete Post", systemImage: "trash")
+                                }
+                            } else {
+                                Button { showingReport = true } label: {
+                                    Label("Report Post", systemImage: "exclamationmark.bubble")
+                                }
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
                         }
                         .accessibilityLabel("More options")
+                        .disabled(isDeleting)
                     }
                 }
             }
@@ -525,8 +538,20 @@ struct DiscoverPostDetailView: View {
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
+        .confirmationDialog("Delete this post?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
+            Button("Delete Post", role: .destructive) {
+                Task { await deletePost() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It's removed from the map and your profile.")
+        }
         .task {
             viewerId = try? await dbManager.getCurrentSonexUserId()
+            if post.type.showsAuthor, let authorId = post.authorId,
+               let author = try? await dbManager.fetchUserById(authorId) {
+                authorName = author.displayName ?? author.username
+            }
             await loadPostDetails()
             if post.type.isPermanentVenue {
                 hasReportedClosed = await dbManager.hasReportedVenueClosed(postId: post.id)
@@ -589,7 +614,7 @@ struct DiscoverPostDetailView: View {
                     .font(.subheadline)
                     .foregroundColor(.secondary)
                 
-                if post.type.showsAuthor, let authorName = getAuthorDisplayName() {
+                if post.type.showsAuthor, let authorName {
                     NavigationLink(destination: UserDetailsView(userId: post.authorId ?? "")) {
                         HStack(spacing: 4) {
                             Text("by \(authorName)")
@@ -619,6 +644,7 @@ struct DiscoverPostDetailView: View {
                 .font(.body)
                 .foregroundColor(.secondary)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding()
         .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
@@ -836,31 +862,40 @@ struct DiscoverPostDetailView: View {
         .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
     }
     
+    /// Events: start and end, for everyone. Crate drops / scouting: when it
+    /// comes down, for the author only (owner, Nov 20).
     @ViewBuilder
     private var expirationSection: some View {
-        if let expiresAt = post.expiresAt {
+        if let start = post.startDate {
             VStack(alignment: .leading, spacing: 8) {
-                Text(post.type == .crateDrop ? "Expires" : "Event Start")
+                Text("When")
                     .font(.headline)
-                
-                if let expirationDate = ISO8601DateFormatter().date(from: expiresAt) {
-                    if expirationDate > Date() {
-                        Label(
-                            expirationDate.formatted(.relative(presentation: .named)),
-                            systemImage: post.type == .crateDrop ? "clock" : "calendar"
-                        )
+                Label(DiscoverPost.eventDate(start), systemImage: "calendar")
+                    .font(.subheadline)
+                    .foregroundColor(.secondary)
+                if let end = post.endDate {
+                    Label(end > Date() ? "Until \(DiscoverPost.eventDate(end))" : "Ended",
+                          systemImage: end > Date() ? "clock" : "calendar.badge.checkmark")
                         .font(.subheadline)
-                        .foregroundColor(.secondary)
-                    } else {
-                        Label(
-                            post.type == .crateDrop ? "Expired" : "Event Started",
-                            systemImage: post.type == .crateDrop ? "clock.badge.xmark" : "calendar.badge.checkmark"
-                        )
-                        .font(.subheadline)
-                        .foregroundColor(.red)
-                    }
+                        .foregroundColor(end > Date() ? .secondary : .red)
                 }
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
+        } else if isAuthor, let end = post.endDate {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Expires")
+                    .font(.headline)
+                Label(end > Date() ? end.formatted(.relative(presentation: .named)) : "Expired",
+                      systemImage: end > Date() ? "clock" : "clock.badge.xmark")
+                    .font(.subheadline)
+                    .foregroundColor(end > Date() ? .secondary : .red)
+                Text("Only you can see this")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
             .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
         }
@@ -1050,10 +1085,17 @@ struct DiscoverPostDetailView: View {
         return post.title
     }
     
-    private func getAuthorDisplayName() -> String? {
-        // This would typically come from the post's author relationship
-        // For now, return a placeholder or extract from metadata
-        return "Author" // Placeholder
+    private func deletePost() async {
+        isDeleting = true
+        defer { isDeleting = false }
+        do {
+            try await dbManager.deactivateDiscoverPost(post.id)
+            // The map refreshes from the live broadcast; the profile listens here.
+            NotificationCenter.default.post(name: .userStatsDidChange, object: nil)
+            dismiss()
+        } catch {
+            actionError = error.localizedDescription
+        }
     }
 }
 
@@ -1674,7 +1716,12 @@ struct CreateDiscoverPostView: View {
     @State private var selectedType: DiscoverPostType = .crateDrop
     @State private var title: String = ""
     @State private var description: String = ""
-    @State private var eventStart: Date = Calendar.current.date(byAdding: .day, value: 1, to: Date()) ?? Date()
+    @State private var eventStart: Date = Self.defaultStart
+    @State private var eventEnd: Date = Self.defaultStart.addingTimeInterval(3 * 3600)
+    /// The prefilled copy currently in the fields, so switching type replaces
+    /// it but never something the user typed.
+    @State private var defaultTitle = ""
+    @State private var defaultDescription = ""
     @State private var useCustomLocation = false
     @State private var customLocation: SonexLocation?
     @State private var customAddress: String = ""
@@ -1687,6 +1734,37 @@ struct CreateDiscoverPostView: View {
     @State private var showingCrateSelection = false
     @State private var showingRecordSelection = false
     @State private var selectedExpirationOption: CrateDropExpiration = .oneHour
+    @State private var scoutingExpiration: ScoutingExpiration = .threeDays
+
+    /// Tomorrow at the next whole hour.
+    private static var defaultStart: Date {
+        let tomorrow = Date().addingTimeInterval(24 * 3600)
+        let cal = Calendar.current
+        return cal.nextDate(after: tomorrow, matching: DateComponents(minute: 0), matchingPolicy: .nextTime) ?? tomorrow
+    }
+
+    /// How long a Scouting post stays up (owner, Nov 20: limited time, like a crate drop).
+    enum ScoutingExpiration: String, CaseIterable {
+        case oneDay = "1 day"
+        case threeDays = "3 days"
+        case oneWeek = "1 week"
+
+        var timeInterval: TimeInterval {
+            switch self {
+            case .oneDay: return 86_400
+            case .threeDays: return 3 * 86_400
+            case .oneWeek: return 7 * 86_400
+            }
+        }
+    }
+
+    /// Events (DJ set, swap meet, collection sale, general event) have a start and end.
+    private var isEventType: Bool {
+        switch selectedType {
+        case .recordSwap, .collectionSale, .djSet, .event: return true
+        default: return false
+        }
+    }
     @State private var isCreating = false
     @State private var showingError = false
     @State private var errorMessage = ""
@@ -1713,29 +1791,41 @@ struct CreateDiscoverPostView: View {
         NavigationStack {
             Form {
                 typeSection
-                
+
+                // Events: when, then where (owner, Nov 20).
+                if isEventType {
+                    eventTimingSection
+                }
+
                 if selectedType.supportsCustomLocation {
                     locationSection
                 }
-                
-                if selectedType.supportsCrateLinking {
-                    crateSection
-                }
-                
+
+                // Scouting: what you're looking for comes before the crate you'd trade from.
                 if selectedType.supportsRecordLinking {
                     recordSection
                 }
-                
+
+                // Crate drops / scouting link the crate before the details;
+                // events link it after the description.
+                if selectedType.supportsCrateLinking && !isEventType {
+                    crateSection
+                }
+
                 detailsSection
-                
+
+                if selectedType.supportsCrateLinking && isEventType {
+                    crateSection
+                }
+
                 if selectedType.supportsRSVP {
                     rsvpSection
                 }
-                
+
                 if selectedType == .crateDrop {
                     crateDropSection
-                } else {
-                    eventTimingSection
+                } else if selectedType == .scouting {
+                    scoutingExpirationSection
                 }
                 
                 Section {
@@ -1795,6 +1885,7 @@ struct CreateDiscoverPostView: View {
                     onSelection: { record in
                         selectedRecord = record
                         showingRecordSelection = false
+                        applyDefaultCopy() // "Looking for <title>"
                     }
                 )
             }
@@ -2035,6 +2126,10 @@ struct CreateDiscoverPostView: View {
                 Text("Link your 'For Sale' crate for potential swap offers")
                     .font(.caption)
                     .foregroundColor(.secondary)
+            } else if selectedType == .djSet {
+                Text("Link a crate so people can see what you're spinning")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
             }
         }
     }
@@ -2093,12 +2188,37 @@ struct CreateDiscoverPostView: View {
     }
     
     @ViewBuilder
+    private var scoutingExpirationSection: some View {
+        Section("Expiration") {
+            Picker("Expires in", selection: $scoutingExpiration) {
+                ForEach(ScoutingExpiration.allCases, id: \.self) { option in
+                    Text(option.rawValue).tag(option)
+                }
+            }
+            .pickerStyle(.menu)
+
+            Text("Your scouting post comes down after the selected time")
+                .font(.caption)
+                .foregroundColor(.secondary)
+        }
+    }
+
+    @ViewBuilder
     private var eventTimingSection: some View {
         Section("Event Start") {
-            DatePicker("Starts at", 
-                      selection: $eventStart, 
+            DatePicker("Starts",
+                      selection: $eventStart,
                       in: Date()...,
                       displayedComponents: [.date, .hourAndMinute])
+            DatePicker("Ends",
+                      selection: $eventEnd,
+                      in: eventStart.addingTimeInterval(15 * 60)...,
+                      displayedComponents: [.date, .hourAndMinute])
+        }
+        .onChange(of: eventStart) { oldStart, newStart in
+            // Keep the same length when the start moves.
+            let length = max(eventEnd.timeIntervalSince(oldStart), 15 * 60)
+            eventEnd = newStart.addingTimeInterval(length)
         }
     }
     
@@ -2111,7 +2231,7 @@ struct CreateDiscoverPostView: View {
         case .scouting:
             return selectedRecord != nil
         case .recordSwap, .collectionSale, .djSet, .event:
-            return !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            return !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && eventEnd > eventStart
         case .recordStore, .dancingBar, .listeningSpace:
             return false // These types cannot be created by users
         }
@@ -2141,49 +2261,44 @@ struct CreateDiscoverPostView: View {
     }
     
     private func setupDefaultValues() {
+        // The For Sale crate is the default for crate drops and scouting only.
+        let forSale = userCrates.first(where: { $0.name == "For Sale" })
+        switch selectedType {
+        case .crateDrop, .scouting:
+            if selectedCrate == nil { selectedCrate = forSale }
+        default:
+            if selectedCrate?.id == forSale?.id { selectedCrate = nil }
+        }
+        if selectedType == .scouting { selectedRecord = nil }
+        applyDefaultCopy()
+    }
+
+    /// Prefilled title / description for each post type (owner, Nov 20). Only
+    /// replaces text that is empty or still the previous default.
+    private func applyDefaultCopy() {
+        let name = currentUser.map { $0.displayName ?? $0.username } ?? "My"
+        let possessive = currentUser == nil ? "My" : "\(name)'s"
+        let copy: (title: String, description: String)
         switch selectedType {
         case .crateDrop:
-            if let forSaleCrate = userCrates.first(where: { $0.name == "For Sale" }) {
-                selectedCrate = forSaleCrate
-            }
-            
-            // Prefill title and description for crate drops
-            if let user = currentUser, let crate = selectedCrate {
-                title = "\(user.displayName ?? user.username)'s \(crate.name)"
-                description = "Check out records from my \(crate.name.lowercased()) collection!"
-            }
-            
+            copy = ("\(possessive) Crate Drop",
+                    "Fresh crate of records up for grabs nearby. Come dig through what I'm selling!")
         case .scouting:
-            if let forSaleCrate = userCrates.first(where: { $0.name == "For Sale" }) {
-                selectedCrate = forSaleCrate
-            }
-            selectedRecord = nil // Clear any previously selected record
-            
+            copy = (selectedRecord.map { "Looking for \($0.title)" } ?? "On the hunt",
+                    "Got a copy? Send me an offer. I can trade from my For Sale crate.")
         case .recordSwap:
-            // Clear crate drop specific fields
-            if selectedCrate?.name == "For Sale" {
-                selectedCrate = nil
-            }
-            // Clear prefilled title/description for non-crate drops
-            if title.contains("'s For Sale") {
-                title = ""
-                description = ""
-            }
-            
-        case .collectionSale, .djSet, .event:
-            // Clear crate drop specific fields
-            if selectedCrate?.name == "For Sale" {
-                selectedCrate = nil
-            }
-            // Clear prefilled title/description for non-crate drops
-            if title.contains("'s For Sale") {
-                title = ""
-                description = ""
-            }
-            
-        case .recordStore, .listeningSpace, .dancingBar:
-            break
+            copy = ("\(possessive) Record Swap", "Bring some, swap some. All genres welcome.")
+        case .collectionSale:
+            copy = ("\(possessive) Collection Sale", "Downsizing my collection. Everything's tagged and priced.")
+        case .djSet:
+            copy = ("\(name) Live", "Spinning vinyl all night. Come through!")
+        case .event, .recordStore, .listeningSpace, .dancingBar:
+            copy = ("", "")
         }
+        if title.isEmpty || title == defaultTitle { title = copy.title }
+        if description.isEmpty || description == defaultDescription { description = copy.description }
+        defaultTitle = copy.title
+        defaultDescription = copy.description
     }
     
     private func searchForLocation() async {
@@ -2315,11 +2430,20 @@ struct CreateDiscoverPostView: View {
                 address = nil
             }
             
+            // Events: shown from now until they end, with their start time.
+            // Crate drops / scouting: a limited lifetime from now.
             let expiresAt: Date?
-            if selectedType == .crateDrop {
+            let startsAt: Date?
+            switch selectedType {
+            case .crateDrop:
                 expiresAt = Date().addingTimeInterval(selectedExpirationOption.timeInterval)
-            } else {
-                expiresAt = eventStart
+                startsAt = nil
+            case .scouting:
+                expiresAt = Date().addingTimeInterval(scoutingExpiration.timeInterval)
+                startsAt = nil
+            default:
+                expiresAt = eventEnd
+                startsAt = eventStart
             }
             
             // Prepare metadata with crate ID and/or record ID if selected
@@ -2341,6 +2465,7 @@ struct CreateDiscoverPostView: View {
                 title: title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : title.trimmingCharacters(in: .whitespacesAndNewlines),
                 description: description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : description.trimmingCharacters(in: .whitespacesAndNewlines),
                 expiresAt: expiresAt,
+                startsAt: startsAt,
                 location: location,
                 address: address,
                 metadata: metadata,

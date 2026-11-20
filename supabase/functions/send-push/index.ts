@@ -55,11 +55,21 @@ Deno.serve(async (req) => {
 
 async function messagePush(id: string): Promise<Push | null> {
   const { data: m } = await supabase.from("messages")
-    .select("sender_id, reciever_id, exchange_id, body, is_system").eq("id", id).maybeSingle();
+    .select("sender_id, reciever_id, exchange_id, body, is_system, created_at").eq("id", id).maybeSingle();
   if (!m || await blocked(m.sender_id, m.reciever_id)) return null;
 
   const sender = await username(m.sender_id);
-  const text = (m.body ?? "").trim();
+  let text = (m.body ?? "").trim();
+  if (m.is_system) {
+    // A new offer's first message is written in the same transaction (same
+    // created_at) and gets no push of its own (push_on_message), so include
+    // it here: one notification per new offer.
+    const { data: note } = await supabase.from("messages")
+      .select("body").eq("exchange_id", m.exchange_id).eq("sender_id", m.sender_id)
+      .eq("created_at", m.created_at).eq("is_system", false).limit(1).maybeSingle();
+    const extra = (note?.body ?? "").trim();
+    if (extra) text = `${text}\n“${extra}”`;
+  }
   return {
     userId: m.reciever_id,
     // System messages are the offer changes: "Offered…", "Countered…", "Accepted!…"
