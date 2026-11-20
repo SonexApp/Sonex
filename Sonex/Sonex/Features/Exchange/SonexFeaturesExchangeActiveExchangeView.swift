@@ -242,20 +242,16 @@ private final class ActiveExchangeViewModel {
 
     // MARK: Realtime decode helpers
 
-    func applyMessageInsert(_ action: InsertAction) {
-        let decoder = JSONDecoder()
-        if let msg = try? action.decodeRecord(as: SonexMessage.self, decoder: decoder) {
-            // Avoid duplicates (optimistic or double-fire)
-            if !messages.contains(where: { $0.id == msg.id }) {
-                messages.append(msg)
-            }
-        }
-    }
-
-    func applyExchangeUpdate(_ action: UpdateAction) {
-        let decoder = JSONDecoder()
-        if let updated = try? action.decodeRecord(as: Exchange.self, decoder: decoder) {
-            apply(updated)
+    /// A live event for this exchange (OPS-01): reload the thread, or re-read
+    /// the exchange row for a status / terms change.
+    func applyLiveChange(_ change: LiveChange) async {
+        switch change.table {
+        case .messages:
+            await loadMessages()
+        case .exchanges:
+            if let updated = try? await db.fetchExchange(id: exchange.id) { apply(updated) }
+        case .friendships:
+            break
         }
     }
 }
@@ -391,14 +387,11 @@ struct ActiveExchangeView: View {
         .task(id: "load") {
             await vm.loadAll()
         }
-        .task(id: "realtime") {
-            await subscribeRealtime()
-        }
-        .onDisappear {
-            Task {
-                await db.messagesChannel(for: exchange.id).unsubscribe()
-                await db.exchangeStatusChannel(for: exchange.id).unsubscribe()
-            }
+        // Live updates (OPS-01): the shared user channel says this exchange or
+        // its thread changed; re-read just that part.
+        .onReceive(NotificationCenter.default.publisher(for: .liveUserChange)) { note in
+            guard let change = note.object as? LiveChange, change.exchangeId == exchange.id else { return }
+            Task { await vm.applyLiveChange(change) }
         }
     }
 
@@ -721,47 +714,6 @@ struct ActiveExchangeView: View {
             Color.sonexCharcoal
                 .shadow(.drop(color: .black.opacity(0.3), radius: 8, y: -2))
         )
-    }
-
-    // MARK: - Realtime
-
-    private func subscribeRealtime() async {
-        let msgChannel    = db.messagesChannel(for: exchange.id)
-        let statusChannel = db.exchangeStatusChannel(for: exchange.id)
-
-        let inserts = await msgChannel.postgresChange(
-            InsertAction.self,
-            schema: "public",
-            table: "messages",
-            filter: .eq("exchange_id", value: exchange.id)
-        )
-        let updates = await statusChannel.postgresChange(
-            UpdateAction.self,
-            schema: "public",
-            table: "exchanges",
-            filter: .eq("id", value: exchange.id)
-        )
-
-        do {
-            try await msgChannel.subscribeWithError()
-            try await statusChannel.subscribeWithError()
-        } catch {
-            vm.errorMessage = "Live updates aren't connecting. New messages will show when you reopen this exchange."
-            return
-        }
-
-        async let messageLoop: Void = {
-            for await change in inserts {
-                await vm.applyMessageInsert(change)
-            }
-        }()
-        async let statusLoop: Void = {
-            for await change in updates {
-                await vm.applyExchangeUpdate(change)
-            }
-        }()
-
-        _ = await (messageLoop, statusLoop)
     }
 
     // MARK: - Avatar helpers

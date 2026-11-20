@@ -2,9 +2,8 @@
 // Sonex
 //
 // PRD §5.1 — Exchange tab: the current user's active exchanges (SNX-16).
-// Realtime: subscribes two myExchangesChannel channels (seller_id + buyer_id) on .task,
-//           AND a messages channel so new chat messages also trigger a refresh.
-// Unsubscribes on .onDisappear. Quick Swap FAB in the bottom-right corner.
+// Live updates: re-fetches on `.liveUserChange` from the shared user channel
+// (LiveUpdates.swift, OPS-01). Quick Swap FAB in the bottom-right corner.
 // Alerts for new offers and messages come from server push (SNX-25, PushNotifications.swift).
 
 import SwiftUI
@@ -147,21 +146,12 @@ struct ExchangeTabView: View {
                 }
                 await vm.loadActiveExchanges()
             }
-            // ── Realtime subscription task ────────────────────────────────────
-            // Runs indefinitely (async for-await). Separate from the load task
-            // so neither blocks nor cancels the other.
-            .task(id: "realtime") {
-                // Wait until we have a user ID before subscribing.
-                // If the load task hasn't resolved it yet we try once ourselves.
-                if vm.currentSonexUserId == nil {
-                    vm.currentSonexUserId = try? await db.getCurrentSonexUserId()
-                }
-                await subscribeRealtime()
+            // Live updates (OPS-01): the shared user channel announces any
+            // change to my exchanges or their messages; re-fetch the list.
+            .onReceive(NotificationCenter.default.publisher(for: .liveUserChange)) { note in
+                guard let change = note.object as? LiveChange, change.table != .friendships else { return }
+                Task { await vm.loadActiveExchanges() }
             }
-            // Every tab stays alive (TabContentRouter), so the load task above
-            // runs once, and Realtime drops while the app is in the background.
-            // Reload when the tab is shown, when the app returns to the
-            // foreground, and when a notification opens it (device test, Nov 19).
             .onChange(of: router.selectedTab) { _, tab in
                 if tab == .exchange { Task { await vm.loadActiveExchanges() } }
             }
@@ -172,13 +162,6 @@ struct ExchangeTabView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .pushNavigation)) { _ in
                 Task { await vm.loadActiveExchanges() }
-            }
-            .onDisappear {
-                Task {
-                    await db.myExchangesChannel(role: "seller_id").unsubscribe()
-                    await db.myExchangesChannel(role: "buyer_id").unsubscribe()
-                    await db.myMessagesChannel().unsubscribe()
-                }
             }
             .sheet(isPresented: $showingQuickSwap) {
                 // §5.6 — placeholder until QuickSwapSheet is built
@@ -295,115 +278,6 @@ struct ExchangeTabView: View {
         .padding(.horizontal, 16)
     }
 
-    // MARK: - Realtime
-
-    private func subscribeRealtime() async {
-        guard let me = vm.currentSonexUserId else { return }
-
-        // Each call produces a fresh channel name so re-subscriptions after
-        // .onDisappear always get a clean channel rather than a stale cached one.
-        let sellerChannel  = db.myExchangesChannel(role: "seller_id")
-        let buyerChannel   = db.myExchangesChannel(role: "buyer_id")
-        // Watch the messages table so a new chat message also refreshes the tab.
-        let messagesChannel = db.myMessagesChannel()
-
-        let sellerChanges = await sellerChannel.postgresChange(
-            AnyAction.self,
-            schema: "public",
-            table: "exchanges",
-            filter: .eq("seller_id", value: me)
-        )
-        let buyerChanges = await buyerChannel.postgresChange(
-            AnyAction.self,
-            schema: "public",
-            table: "exchanges",
-            filter: .eq("buyer_id", value: me)
-        )
-        // Listen for INSERT on messages where the current user is the receiver.
-        let messageChanges = await messagesChannel.postgresChange(
-            AnyAction.self,
-            schema: "public",
-            table: "messages",
-            filter: .eq("reciever_id", value: me)
-        )
-
-        // Live updates are an enhancement: if they can't connect, the tab still
-        // refreshes on appear and pull-to-refresh, so don't interrupt the user.
-        do {
-            try await sellerChannel.subscribeWithError()
-            try await buyerChannel.subscribeWithError()
-            try await messagesChannel.subscribeWithError()
-        } catch {
-            print("⚠️ [ExchangeTabView] Realtime unavailable: \(error)")
-            return
-        }
-
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask {
-                for await change in sellerChanges {
-                    await self.handleExchangeChange(change)
-                }
-            }
-            group.addTask {
-                for await change in buyerChanges {
-                    await self.handleExchangeChange(change)
-                }
-            }
-            group.addTask {
-                for await change in messageChanges {
-                    await self.handleMessageChange(change)
-                }
-            }
-        }
-    }
-
-    // MARK: Exchange change handler
-
-    @MainActor
-    private func handleExchangeChange(_ change: AnyAction) async {
-        // Exchange has explicit CodingKeys with snake_case raw values.
-        // Do NOT add convertFromSnakeCase — that causes double-conversion
-        // and every key becomes "not found".
-        let decoder = JSONDecoder()
-        switch change {
-        case .insert(let action):
-            if let record = try? action.decodeRecord(as: Exchange.self, decoder: decoder) {
-                let isTerminal = !record.status.isOpen
-                if !isTerminal {
-                    await vm.upsertActive(record)
-                }
-            }
-        case .update(let action):
-            if let record = try? action.decodeRecord(as: Exchange.self, decoder: decoder) {
-                let isTerminal = !record.status.isOpen
-                if isTerminal {
-                    vm.activeExchanges.removeAll { $0.id == record.id }
-                } else {
-                    await vm.upsertActive(record)
-                }
-            }
-        default:
-            break
-        }
-    }
-
-    // MARK: Message change handler
-
-    @MainActor
-    private func handleMessageChange(_ change: AnyAction) async {
-        switch change {
-        case .insert(let action):
-            // SonexMessage has explicit CodingKeys — do NOT use convertFromSnakeCase.
-            let decoder = JSONDecoder()
-            if (try? action.decodeRecord(as: SonexMessage.self, decoder: decoder)) != nil {
-                // Refresh the active exchanges list so updated-at ordering stays correct.
-                // Alerts come from server push (SNX-25), so nothing is scheduled here.
-                await vm.loadActiveExchanges()
-            }
-        default:
-            break
-        }
-    }
 
 }
 

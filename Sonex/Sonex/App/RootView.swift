@@ -10,6 +10,7 @@ import SonexShared
 
 struct RootView: View {
     @Environment(TabRouter.self) private var router
+    @Environment(\.scenePhase) private var scenePhase
     @State private var dbManager = SonexDBManager.shared
     @State private var backgroundNFCManager = BackgroundNFCManager.shared
     @State private var showingAlbumDetails = false
@@ -53,6 +54,10 @@ struct RootView: View {
         .task {
             showingTermsAcceptance = await dbManager.needsTermsAcceptance()
             await PushNotifications.shared.enable()
+            await LiveUpdates.shared.start() // OPS-01: one live channel per session
+        }
+        .onChange(of: scenePhase) { _, phase in
+            LiveUpdates.shared.handle(phase)
         }
         .fullScreenCover(isPresented: $showingTermsAcceptance) {
             TermsAcceptanceView { showingTermsAcceptance = false }
@@ -65,6 +70,7 @@ struct RootView: View {
         }
         .onChange(of: dbManager.isAuthenticated) { _, isAuthenticated in
             if !isAuthenticated {
+                Task { await LiveUpdates.shared.stop() }
                 router.navigate(to: .collection)
             }
         }

@@ -418,44 +418,18 @@ struct ProfileTabView: View {
                 Task { await loadUserStats() }
             }
         }
-        // Someone followed you → refresh Followers right away.
-        .task(id: userProfile?.id) {
-            await watchNewFollowers()
+        // Someone followed or unfollowed you → refresh the counts right away
+        // (shared user channel, OPS-01). Your own follow changes already
+        // refresh where they happen.
+        .onReceive(NotificationCenter.default.publisher(for: .liveUserChange)) { note in
+            guard let change = note.object as? LiveChange, change.table == .friendships,
+                  let me = userProfile?.id, change.addresseeId == me else { return }
+            dbManager.notifyProfileStatsChanged(followGraphChanged: true)
         }
     }
     
     // MARK: - Methods
 
-    /// Listens for follow rows addressed to the signed-in user for as long as
-    /// the view lives. Unfollows (deletes) can't be filtered by Realtime, so
-    /// they're picked up by the tab-selection / foreground refresh above.
-    private func watchNewFollowers() async {
-        guard let me = userProfile?.id else { return }
-        let channel = dbManager.myFollowersChannel()
-        let changes = channel.postgresChange(
-            AnyAction.self,
-            schema: "public",
-            table: "friendships",
-            filter: .eq("addressee_id", value: me)
-        )
-        do {
-            try await channel.subscribeWithError()
-        } catch {
-            // Non-fatal: tab-selection and foreground refreshes still apply.
-            return
-        }
-        for await change in changes {
-            switch change {
-            case .insert, .update:
-                dbManager.notifyProfileStatsChanged(followGraphChanged: true)
-            default:
-                break
-            }
-        }
-        // Loop ends when the task is cancelled (sign-out / profile change).
-        await channel.unsubscribe()
-    }
-    
     @MainActor
     private func checkUserProfile() async {
         guard dbManager.isAuthenticated else {

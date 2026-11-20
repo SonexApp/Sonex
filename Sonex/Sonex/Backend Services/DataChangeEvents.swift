@@ -52,10 +52,4 @@ extension SonexDBManager {
             NotificationCenter.default.post(name: .userStatsDidChange, object: nil)
         }
     }
-
-    /// Returns an unsubscribed Realtime channel for follow rows addressed to the
-    /// signed-in user (someone followed you). The caller subscribes / unsubscribes.
-    func myFollowersChannel() -> RealtimeChannelV2 {
-        supabase.channel("my-followers")
-    }
 }

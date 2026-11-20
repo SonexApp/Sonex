@@ -230,32 +230,19 @@ extension SonexDBManager {
             .value
     }
 
-    // MARK: 3.8 Realtime channels
+    // MARK: 3.8 Live updates
 
-    /// Returns an unsubscribed Realtime channel scoped to a single exchange's messages.
-    /// The caller is responsible for subscribing and unsubscribing.
-    func messagesChannel(for exchangeId: String) -> RealtimeChannelV2 {
-        supabase.channel("exchange-messages-\(exchangeId)")
-    }
-
-    /// Returns an unsubscribed Realtime channel that watches status changes on one exchange.
-    func exchangeStatusChannel(for exchangeId: String) -> RealtimeChannelV2 {
-        supabase.channel("exchange-status-\(exchangeId)")
-    }
-
-    /// Returns an unsubscribed Realtime channel filtered to the current user's exchanges
-    /// by a single column role (`"seller_id"` or `"buyer_id"`).
-    /// ExchangeTabView opens two of these — one per role — because Realtime
-    /// Postgres Changes filters are single-column.
-    func myExchangesChannel(role: String) -> RealtimeChannelV2 {
-        supabase.channel("my-exchanges-\(role)")
-    }
-
-    /// Returns an unsubscribed Realtime channel that watches the `messages` table
-    /// for rows addressed to the current user (`reciever_id`).
-    /// ExchangeTabView uses this to refresh on new inbound messages.
-    func myMessagesChannel() -> RealtimeChannelV2 {
-        supabase.channel("my-messages")
+    /// One exchange, re-read after a live update (OPS-01). Live events carry
+    /// only ids; the row is read through RLS.
+    func fetchExchange(id: String) async throws -> Exchange {
+        try requireExchangeSession()
+        return try await supabase
+            .from("exchanges")
+            .select()
+            .eq("id", value: id)
+            .single()
+            .execute()
+            .value
     }
 
     // MARK: 3.9 Device token registration
