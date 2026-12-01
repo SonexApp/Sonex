@@ -17,7 +17,6 @@ struct CrateSelectionView: View {
     @State private var isLoading = true
     @State private var dbManager = SonexDBManager.shared
     @Environment(\.dismiss) private var dismiss
-    @Environment(TabRouter.self) private var tabRouter
     
     var body: some View {
         NavigationStack {
@@ -46,12 +45,7 @@ struct CrateSelectionView: View {
         .task {
             await loadCrates()
         }
-        .onAppear {
-            tabRouter.hideDock()
-        }
-        .onDisappear {
-            tabRouter.showDock()
-        }
+        .hidesDock()
     }
     
     // MARK: - Views

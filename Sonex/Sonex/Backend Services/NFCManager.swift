@@ -51,6 +51,23 @@ class NFCManager: NSObject {
     private var pendingWriteTagHash: String?
     private var pendingURLToWrite: String?
     private var writeCompletion: ((Result<Void, Error>) -> Void)?
+
+    /// One-hold "link" mode (owner report, Nov 21): read the tag, check it,
+    /// and write it in the same NFC session. Two back-to-back sessions (scan,
+    /// then write) failed: the write session started while iOS was still
+    /// dismissing the scan sheet, was cancelled as busy, and never prompted.
+    ///
+    /// 🐞 BUG-47 (Nov 21): the first version stored the caller's async check
+    /// as a closure and ran it from a CoreNFC callback. With approachable
+    /// concurrency the stored closure changed calling convention on the way,
+    /// so the tag ID reached the database check corrupted and the app crashed
+    /// (EXC_BAD_ACCESS in checkNFCTagRegistration). Now nothing async is
+    /// stored: the read and the write are two continuations, and the check
+    /// runs in `linkTag` itself while the tag stays connected.
+    @ObservationIgnored private var linkReadContinuation: CheckedContinuation<String, Error>?
+    @ObservationIgnored private var linkWriteContinuation: CheckedContinuation<Void, Error>?
+    @ObservationIgnored private var linkTarget: (tag: NFCNDEFTag, session: NFCNDEFReaderSession, tagId: String)?
+    private var isLinking = false
     
     // Computed property to check availability dynamically
     var isAvailable: Bool {
@@ -145,7 +162,7 @@ class NFCManager: NSObject {
         do {
             let testSession = NFCNDEFReaderSession(
                 delegate: self,
-                queue: DispatchQueue.global(qos: .userInitiated),
+                queue: .main,
                 invalidateAfterFirstRead: true
             )
             testSession.alertMessage = "Test session"
@@ -181,7 +198,7 @@ class NFCManager: NSObject {
         // Create session with proper configuration
         session = NFCNDEFReaderSession(
             delegate: self,
-            queue: DispatchQueue.global(qos: .userInitiated), // Use background queue
+            queue: .main, // this class is main-actor isolated
             invalidateAfterFirstRead: false  // Set to false to handle blank tags properly
         )
         
@@ -223,11 +240,12 @@ class NFCManager: NSObject {
     func stopScanning() {
         print("🛑 NFCManager: Stopping scan...")
         session?.invalidate()
+        finishWrite(.failure(NFCError.scanCancelled))   // resolve, don't drop, a waiting caller
+        failLink(NFCError.scanCancelled)
         isScanning = false
         isWritingMode = false
         pendingWriteTagHash = nil
         pendingURLToWrite = nil
-        writeCompletion = nil
         print("✅ NFCManager: Scan stopped")
     }
     
@@ -252,6 +270,103 @@ class NFCManager: NSObject {
         }
     }
     
+    /// Reads a tag, passes its Spin Tag ID to `validate` (throw to refuse,
+    /// e.g. the tag is linked to another record), then writes the Sonex URL
+    /// for that ID, all while the tag is held once. Returns the tag ID.
+    /// `validate` runs right here on the main actor; it is never stored.
+    @MainActor
+    func linkTag(validate: (String) async throws -> Void) async throws -> String {
+        guard isAvailable else { throw NFCError.unavailable }
+        guard !isScanning, !isLinking else { throw NFCScanFailure(message: "An NFC scan is already running.") }
+
+        let tagId = try await readTagForLink()
+        do {
+            try await validate(tagId)
+        } catch {
+            cancelLink(message: error.localizedDescription)
+            throw error
+        }
+        try await writeLinkedTag()
+        return tagId
+    }
+
+    /// Step 1: open a session, wait for a writable tag, return its ID. The
+    /// tag stays connected (and the sheet open) for step 2.
+    @MainActor
+    private func readTagForLink() async throws -> String {
+        try await withCheckedThrowingContinuation { continuation in
+            linkReadContinuation = continuation
+            linkTarget = nil
+            lastError = nil
+            isLinking = true
+            isScanning = true
+            // Callbacks on the main queue: this class is main-actor isolated.
+            session = NFCNDEFReaderSession(delegate: self, queue: .main, invalidateAfterFirstRead: false)
+            session?.alertMessage = "Hold your iPhone near the Spin Tag to link it to this record."
+            session?.begin()
+        }
+    }
+
+    /// Step 2: write the Sonex URL to the tag read in step 1.
+    @MainActor
+    private func writeLinkedTag() async throws {
+        // The sheet was closed (cancel / timeout) while the tag was being checked.
+        guard let target = linkTarget else { throw NFCError.scanCancelled }
+        guard let payload = NFCNDEFPayload.wellKnownTypeURIPayload(string: SpinTag.url(for: target.tagId)) else {
+            cancelLink(message: "Couldn't create the tag link")
+            throw NFCError.invalidData
+        }
+        target.session.alertMessage = "Writing…"
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
+            linkWriteContinuation = continuation
+            target.tag.writeNDEF(NFCNDEFMessage(records: [payload])) { [weak self] error in
+                guard let self else { return }
+                if let error {
+                    target.session.invalidate(errorMessage: "Write failed")
+                    self.failLink(error)
+                } else {
+                    target.session.alertMessage = "Tagged!"
+                    target.session.invalidate()
+                    self.linkTarget = nil
+                    self.isLinking = false
+                    self.isScanning = false
+                    let pending = self.linkWriteContinuation
+                    self.linkWriteContinuation = nil
+                    pending?.resume()
+                }
+            }
+        }
+    }
+
+    /// Ends a link with an error shown on the NFC sheet.
+    private func cancelLink(message: String) {
+        linkTarget?.session.invalidate(errorMessage: message)
+        failLink(NFCScanFailure(message: message))
+    }
+
+    /// Resolves whatever link step is waiting, exactly once.
+    private func failLink(_ error: Error) {
+        let read = linkReadContinuation, write = linkWriteContinuation
+        linkReadContinuation = nil
+        linkWriteContinuation = nil
+        linkTarget = nil
+        if isLinking { isScanning = false }
+        isLinking = false
+        read?.resume(throwing: error)
+        write?.resume(throwing: error)
+    }
+
+    /// Resolves a pending write call exactly once.
+    private func finishWrite(_ result: Result<Void, Error>) {
+        guard let completion = writeCompletion else { return }
+        writeCompletion = nil
+        pendingURLToWrite = nil
+        pendingWriteTagHash = nil
+        isWritingMode = false
+        isScanning = false
+        completion(result)
+    }
+
     private func startWritingSession() {
         print("📝 Starting NFC writing session...")
         
@@ -263,7 +378,7 @@ class NFCManager: NSObject {
         // Create session for writing
         session = NFCNDEFReaderSession(
             delegate: self,
-            queue: DispatchQueue.global(qos: .userInitiated),
+            queue: .main,
             invalidateAfterFirstRead: false
         )
         
@@ -307,7 +422,7 @@ class NFCManager: NSObject {
         // Create session for writing
         session = NFCNDEFReaderSession(
             delegate: self,
-            queue: DispatchQueue.global(qos: .userInitiated),
+            queue: .main,
             invalidateAfterFirstRead: false
         )
         
@@ -415,8 +530,23 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
         print("📡 NFC Session invalidated with error: \(error)")
         
         DispatchQueue.main.async {
+            // A late callback from an earlier session must not touch the
+            // session that replaced it.
+            guard self.session == nil || self.session === session else { return }
             self.isScanning = false
             defer { self.finishScan(.failure(NFCError.scanCancelled)) }   // no-op if already finished
+
+            // Never leave a write or link caller waiting (it showed an endless
+            // spinner when the session was cancelled or the system was busy).
+            let reason: Error = {
+                if let code = (error as? NFCReaderError)?.code,
+                   code == .readerSessionInvalidationErrorUserCanceled { return NFCError.scanCancelled }
+                if let code = (error as? NFCReaderError)?.code,
+                   code == .readerSessionInvalidationErrorSessionTimeout { return NFCError.sessionTimeout }
+                return error
+            }()
+            self.finishWrite(.failure(reason))
+            self.failLink(reason)
             
             if let nfcError = error as? NFCReaderError {
                 print("🔍 NFC Error Code: \(nfcError.code.rawValue)")
@@ -503,6 +633,11 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
             
             print("🔗 Connected to NFC tag")
             
+            if self.isLinking {
+                self.handleLinkMode(tag: tag, session: session)
+                return
+            }
+
             // Check if we're in writing mode
             if self.isWritingMode {
                 self.handleWriteMode(tag: tag, session: session)
@@ -572,12 +707,39 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
         }
     }
     
+    /// Link step 1 on the tag: check it can be written, read its ID, and
+    /// hand it back while staying connected for the write.
+    private func handleLinkMode(tag: NFCNDEFTag, session: NFCNDEFReaderSession) {
+        tag.queryNDEFStatus { [weak self] status, _, error in
+            guard let self else { return }
+            if let error {
+                session.invalidate(errorMessage: "Couldn't read the tag")
+                return self.failLink(error)
+            }
+            guard status == .readWrite else {
+                let message = status == .readOnly ? "This tag is locked and can't be written."
+                                                  : "This tag type isn't supported."
+                session.invalidate(errorMessage: message)
+                return self.failLink(NFCScanFailure(message: message))
+            }
+            tag.readNDEF { [weak self] message, _ in
+                guard let self, let pending = self.linkReadContinuation else { return }
+                // Blank or unreadable tags get a fresh ID; a Sonex tag keeps its own.
+                let tagId = message.map(SpinTag.tagId(from:)) ?? SpinTag.newTagId()
+                session.alertMessage = "Checking tag…"
+                self.linkTarget = (tag, session, tagId)
+                self.linkReadContinuation = nil
+                pending.resume(returning: tagId)
+            }
+        }
+    }
+
     private func handleWriteMode(tag: NFCNDEFTag, session: NFCNDEFReaderSession) {
         guard let urlToWrite = pendingURLToWrite else {
             print("❌ No pending URL to write")
             session.invalidate(errorMessage: "Write configuration error")
             DispatchQueue.main.async {
-                self.writeCompletion?(.failure(NFCError.invalidData))
+                self.finishWrite(.failure(NFCError.invalidData))
                 self.isWritingMode = false
                 self.isScanning = false
             }
@@ -604,7 +766,7 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
                 print("❌ Tag does not support NDEF writing")
                 DispatchQueue.main.async {
                     self.lastError = "Tag does not support NDEF"
-                    self.writeCompletion?(.failure(NFCError.unavailable))
+                    self.finishWrite(.failure(NFCError.unavailable))
                     self.isScanning = false
                     self.isWritingMode = false
                 }
@@ -614,7 +776,7 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
                 print("❌ Tag is read-only, cannot write")
                 DispatchQueue.main.async {
                     self.lastError = "Tag is read-only"
-                    self.writeCompletion?(.failure(NFCError.unavailable))
+                    self.finishWrite(.failure(NFCError.unavailable))
                     self.isScanning = false
                     self.isWritingMode = false
                 }
@@ -628,7 +790,7 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
                 print("⚠️ Unknown NDEF status during write: \(ndefStatus)")
                 DispatchQueue.main.async {
                     self.lastError = "Unknown tag status"
-                    self.writeCompletion?(.failure(NFCError.unavailable))
+                    self.finishWrite(.failure(NFCError.unavailable))
                     self.isScanning = false
                     self.isWritingMode = false
                 }
@@ -643,7 +805,7 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
             print("❌ Failed to create URL record")
             DispatchQueue.main.async {
                 self.lastError = "Failed to create URL record"
-                self.writeCompletion?(.failure(NFCError.invalidData))
+                self.finishWrite(.failure(NFCError.invalidData))
                 self.isScanning = false
                 self.isWritingMode = false
             }
@@ -660,7 +822,7 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
                 print("❌ Failed to write URL to tag: \(error)")
                 DispatchQueue.main.async {
                     self.lastError = "Write failed: \(error.localizedDescription)"
-                    self.writeCompletion?(.failure(error))
+                    self.finishWrite(.failure(error))
                     self.isScanning = false
                     self.isWritingMode = false
                 }
@@ -670,7 +832,7 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
             
             print("✅ Successfully wrote URL to NFC tag")
             DispatchQueue.main.async {
-                self.writeCompletion?(.success(()))
+                self.finishWrite(.success(()))
                 self.isScanning = false
                 self.isWritingMode = false
                 self.pendingURLToWrite = nil

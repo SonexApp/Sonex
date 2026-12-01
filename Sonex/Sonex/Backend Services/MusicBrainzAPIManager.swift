@@ -6,6 +6,7 @@
 //
 
 import Foundation
+import ImageIO
 
 @Observable
 class MusicBrainzAPIManager {
@@ -180,6 +181,21 @@ class MusicBrainzAPIManager {
         return caaResponse.images
     }
     
+    /// True when the image at `urlString` is (close to) square. Reads only the
+    /// small thumbnail's header via ImageIO, so it's cheap. Album covers are
+    /// square; scans with borders, gatefolds and box-set photos aren't.
+    nonisolated static func isSquareImage(at urlString: String, tolerance: Double = 0.04) async -> Bool {
+        guard let url = URL(string: urlString),
+              let (data, response) = try? await URLSession.shared.data(from: url),
+              (response as? HTTPURLResponse)?.statusCode == 200,
+              let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let props = CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any],
+              let w = props[kCGImagePropertyPixelWidth] as? Double,
+              let h = props[kCGImagePropertyPixelHeight] as? Double,
+              w > 0, h > 0 else { return false }
+        return abs(w / h - 1) <= tolerance
+    }
+
     /// Convenience: given a release ID, fetches the release group, all sibling releases,
     /// and then checks which ones have cover art. Returns up to `limit` art URLs with
     /// their corresponding release IDs.
@@ -211,15 +227,17 @@ class MusicBrainzAPIManager {
                 group.addTask { [weak self] in
                     guard let self else { return [] }
                     let images = await self.fetchAllCoverArtImages(releaseId: id)
-                    // Build one option per unique image URL for this release
-                    return images.compactMap { img -> ReleaseCoverOption? in
-                        // Prefer large thumbnail, fall back through sizes to raw
-                        let url = img.thumbnails?.large
-                            ?? img.thumbnails?.small
-                            ?? img.image
-                        guard !url.isEmpty else { return nil }
-                        return ReleaseCoverOption(releaseId: id, coverArtUrl: url)
+                    // One option per square front cover. Only sized thumbnails
+                    // are offered (never the raw original, which can be tens of MB).
+                    var result: [ReleaseCoverOption] = []
+                    for img in images where img.isFrontCover {
+                        guard let url = img.thumbnails?.size500 ?? img.thumbnails?.large,
+                              !url.isEmpty else { continue }
+                        let probe = img.thumbnails?.size250 ?? img.thumbnails?.small ?? url
+                        guard await Self.isSquareImage(at: probe) else { continue }
+                        result.append(ReleaseCoverOption(releaseId: id, coverArtUrl: url))
                     }
+                    return result
                 }
             }
             for await releaseOptions in group {
@@ -396,9 +414,17 @@ struct CoverArtImage: Codable {
     let thumbnails: CoverArtThumbnails?
     let comment: String?
     let approved: Bool?
+    /// CAA image types ("Front", "Back", "Booklet", "Medium", "Spine", …).
+    let types: [String]?
 
     enum CodingKeys: String, CodingKey {
-        case id, image, front, back, thumbnails, comment, approved
+        case id, image, front, back, thumbnails, comment, approved, types
+    }
+
+    /// Front-cover art only: booklets, spines, labels and backs are often
+    /// odd shapes and aren't the album cover.
+    var isFrontCover: Bool {
+        front == true || (types?.contains("Front") ?? false)
     }
 }
 

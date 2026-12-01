@@ -330,15 +330,11 @@ struct RecordSearchView: View {
             registrationData.coverArtUrl = artURL.absoluteString
         }
 
+        // Catalog number and barcode are left for the user to type from their
+        // own copy: a search hit is one pressing of many, so pre-filling them
+        // recorded another pressing's codes (owner report, Nov 21).
         if let mbRelease = result.musicBrainzRelease {
             registrationData.musicBrainzId = mbRelease.id
-            if let barcode = mbRelease.barcode, registrationData.barcode.isEmpty {
-                registrationData.barcode = barcode
-            }
-            if let catNo = mbRelease.labelInfo?.first?.catalogNumber,
-               registrationData.catalogNumber.isEmpty {
-                registrationData.catalogNumber = catNo
-            }
         }
 
         registrationData.nextStep() // → coverSelect

@@ -47,8 +47,12 @@ struct AlbumDetailsView: View {
     // Wishlist → collection (SNX-64)
     @State private var collectionRegistration = VinylRegistrationData()
     @State private var showingCollectionRegistration = false
+    // Artifacts (Nov 21): the record's history, owner-only.
+    @State private var artifacts: [Artifact] = []
+    @State private var isLoadingArtifacts = false
+    @State private var showingAddArtifact = false
+    @State private var artifactPendingDelete: Artifact?
     @Environment(\.dismiss) private var dismiss
-    @Environment(TabRouter.self) private var tabRouter
     
     init(vinyl: VinylEntry) {
         self._vinyl = State(initialValue: vinyl)
@@ -93,15 +97,16 @@ struct AlbumDetailsView: View {
                         }
                         
                         settingsSection
-                        
-                        // Delete section - only visible to owner
+
+                        // Artifacts: owner only (the server shares them with
+                        // the current owner alone); none for wishlist items.
+                        if shouldShowOwnerControls && !isInWishlistCrate {
+                            artifactsSection
+                        }
+
+                        // Danger zone last, below artifacts (owner request, Nov 21).
                         if shouldShowOwnerControls {
                             deleteSection
-                        }
-                        
-                        // Hide artifacts section for wishlist items
-                        if !isInWishlistCrate {
-                            artifactsSection
                         }
                     }
                     .padding()
@@ -118,11 +123,15 @@ struct AlbumDetailsView: View {
 //                }
 //            }
         }
-        .fullScreenCover(isPresented: $showCameraView) {
-            AlbumCoverCameraView(isPresented: $showCameraView) { capturedImage in
-                Task {
-                    await uploadCoverArt(capturedImage)
-                }
+        .photoCaptureFlow(
+            isPresented: $showCameraView,
+            options: PhotoCaptureOptions(title: "Album Cover", cameraHint: "Take a photo of the album cover", crop: .square)
+        ) { image in
+            Task { await uploadCoverArt(image) }
+        }
+        .sheet(isPresented: $showingAddArtifact) {
+            AddArtifactSheet(vinyl: vinyl) { artifact in
+                artifacts.append(artifact)
             }
         }
         .alert("Couldn't Delete Record", isPresented: Binding(
@@ -149,12 +158,7 @@ struct AlbumDetailsView: View {
                 onCancel: { showingCollectionRegistration = false }
             )
         }
-        .onAppear() {
-            tabRouter.hideDock()
-        }
-        .onDisappear {
-            tabRouter.showDock()
-        }
+        .hidesDock()
         .onChange(of: isUploadingImage) { oldValue, newValue in
             print("🔄 [UI] isUploadingImage changed from \(oldValue) to \(newValue)")
         }
@@ -177,7 +181,7 @@ struct AlbumDetailsView: View {
             ZStack(alignment: .topTrailing) {
                 // Disk-cached so the cover shows offline (SNX-30).
                 CachedAsyncImageView(url: vinyl.coverArtUrl) {
-                    RoundedRectangle(cornerRadius: 12)
+                    RoundedRectangle(cornerRadius: CoverStyle.cornerRadius)
                         .fill(Color.sonexSurfaceElevated.opacity(0.3))
                         .overlay {
                             if isUploadingImage {
@@ -193,13 +197,13 @@ struct AlbumDetailsView: View {
                 }
                 .scaledToFill()
                 .frame(width: 350, height: 350)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
+                .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
                 .id(imageRefreshId) // Force refresh when ID changes
                 .coverStickers(CoverStickers(vinyl: vinyl, isWishlisted: showsWishlistSticker, size: 48), inset: 12)
                 .overlay {
                     // Loading overlay for upload
                     if isUploadingImage {
-                        RoundedRectangle(cornerRadius: 12)
+                        RoundedRectangle(cornerRadius: CoverStyle.cornerRadius)
                             .fill(Color.sonexEspresso.opacity(0.5))
                             .overlay(
                                 VStack {
@@ -719,31 +723,6 @@ struct AlbumDetailsView: View {
                     .padding(.vertical, 12)
                     .background(Color.sonexMilk.opacity(0.1))
                     
-                    if !isInWishlistCrate {
-                        Button(action: {
-                            // Handle add artifacts
-                        }) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("ARTIFACTS")
-                                        .font(.caption2)
-                                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
-                                    Text("0 linked")
-                                        .font(.caption)
-                                        .fontWeight(.medium)
-                                        .foregroundStyle(Color.sonexMilk)
-                                }
-                                Spacer()
-                                Text("+ Add")
-                                    .font(.caption)
-                                    .fontWeight(.medium)
-                                    .foregroundColor(Color.sonexAccent)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                        }
-                        .background(Color.sonexMilk.opacity(0.1))
-                    }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -838,8 +817,77 @@ struct AlbumDetailsView: View {
     private var artifactsSection: some View {
         VStack(spacing: 0) {
             sectionHeader("ARTIFACTS")
-            
-            
+
+            VStack(spacing: 0) {
+                if isLoadingArtifacts && artifacts.isEmpty {
+                    ProgressView()
+                        .tint(Color.sonexAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                } else if artifacts.isEmpty {
+                    Text("No artifacts yet. Add a note or photo about this copy: where you found it, an insert, a signature.")
+                        .font(.caption)
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                } else {
+                    ForEach(Array(artifacts.enumerated()), id: \.element.id) { index, artifact in
+                        ArtifactRow(
+                            artifact: artifact,
+                            canDelete: artifact.isDeletable(byOwner: currentUser?.id, viewerOwnsRecord: isCurrentUserOwner),
+                            onDelete: { artifactPendingDelete = artifact }
+                        )
+                        if index < artifacts.count - 1 {
+                            Divider().background(Color.sonexMilk.opacity(0.2)).padding(.horizontal, 16)
+                        }
+                    }
+                }
+
+                Divider().background(Color.sonexMilk.opacity(0.2))
+                Button { showingAddArtifact = true } label: {
+                    Label("Add Artifact", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.sonexAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+            }
+            .background(Color.sonexMilk.opacity(0.1))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .task(id: vinyl.id) { await loadArtifacts() }
+        .confirmationDialog("Delete this artifact?",
+                            isPresented: Binding(get: { artifactPendingDelete != nil },
+                                                 set: { if !$0 { artifactPendingDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                if let artifact = artifactPendingDelete { Task { await deleteArtifact(artifact) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It's removed from this record's history.")
+        }
+    }
+
+    private func loadArtifacts() async {
+        guard isCurrentUserOwner else { return }
+        isLoadingArtifacts = true
+        defer { isLoadingArtifacts = false }
+        do {
+            artifacts = try await dbManager.fetchArtifacts(vinylId: vinyl.id)
+        } catch SonexDBError.noNetworkConnection {
+            // Offline is read-only and artifacts aren't cached; leave the list as is.
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func deleteArtifact(_ artifact: Artifact) async {
+        do {
+            try await dbManager.deleteArtifact(artifact)
+            artifacts.removeAll { $0.id == artifact.id }
+        } catch {
+            actionError = error.localizedDescription
         }
     }
     
@@ -1310,21 +1358,21 @@ struct AlbumDetailsView: View {
     
     // MARK: - Spin Tag (SNX-65)
 
-    /// Scan → make sure the tag isn't linked elsewhere → write this record's
-    /// tag URL → save the link. The tag is written before the link is saved,
-    /// so a failed write never leaves the record pointing at a blank tag.
+    /// One hold: read the tag → make sure it isn't linked to another record →
+    /// write this record's tag URL → save the link. The tag is written before
+    /// the link is saved, so a failed write never leaves the record pointing
+    /// at a blank tag.
     private func addSpinTag() async {
         guard shouldShowOwnerControls, !isLinkingTag else { return }
         isLinkingTag = true
         defer { isLinkingTag = false }
+        let vinylId = vinyl.id
         do {
-            let tagId = try await nfcManager.scanTagId()
-            if let linked = try await dbManager.checkNFCTagRegistration(tagHash: tagId), linked.id != vinyl.id {
-                throw SonexDBError.tagAlreadyLinked
+            let tagId = try await nfcManager.linkTag { tagId in
+                if let linked = try await dbManager.checkNFCTagRegistration(tagHash: tagId), linked.id != vinylId {
+                    throw SonexDBError.tagAlreadyLinked
+                }
             }
-            // iOS needs a moment between two NFC sessions.
-            try await Task.sleep(for: .milliseconds(800))
-            try await nfcManager.writeURL(SpinTag.url(for: tagId), to: tagId)
             try await dbManager.updateVinylField(entryId: vinyl.id, .nfcTagHash, to: tagId)
             vinyl.nfcTagHash = tagId
         } catch NFCError.scanCancelled {

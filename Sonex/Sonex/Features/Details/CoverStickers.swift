@@ -83,3 +83,9 @@ extension VinylEntry {
         RecordSearchQuery.normalized(title) + "|" + RecordSearchQuery.normalized(artist)
     }
 }
+
+/// Shared look for album covers. Covers use near-square corners, like a
+/// record sleeve (owner request, Nov 21: sharper than the old 12–14 pt).
+enum CoverStyle {
+    static let cornerRadius: CGFloat = 3
+}

@@ -10,7 +10,8 @@ import SonexShared
 
 // MARK: - Constants
 
-private enum CrateStack {
+/// Shared look for crate stacks (your crates and public crates from Discover).
+enum CrateStack {
     /// How many cards are visible in the back-stack peek
     static let visibleBackCount = 3
     /// The base card dimensions (front card)
@@ -21,15 +22,32 @@ private enum CrateStack {
     static let tiltStep: Double = 3.5
     /// Scale step per depth level
     static let scaleStep: CGFloat = 0.06
-    /// Corner radius of each card
-    static let cornerRadius: CGFloat = 14
+    /// Corner radius of each card (shared sleeve look)
+    static let cornerRadius: CGFloat = CoverStyle.cornerRadius
 }
 
 // MARK: - View modes
 
-private enum ViewMode {
+private enum ViewMode: CaseIterable {
     case stack         // Default card stack view
     case grid          // Grid selection mode
+    case scatter       // Covers spread across the screen (Nov 21)
+
+    var icon: String {
+        switch self {
+        case .stack:   return "square.stack"
+        case .grid:    return "checkmark.circle"
+        case .scatter: return "rectangle.on.rectangle.angled"
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .stack:   return "Stack"
+        case .grid:    return "Select"
+        case .scatter: return "Scatter"
+        }
+    }
 }
 
 // MARK: - Animation phases
@@ -69,9 +87,17 @@ struct SingleCrateView: View {
     @State private var deleteError: String?
     @State private var showingDeleteError = false
 
+    // Scatter mode: covers the user has pushed around, and stacking order.
+    @State private var scatterOffsets: [String: CGSize] = [:]
+    @State private var scatterDrag: (id: String, offset: CGSize)?
+    @State private var scatterZ: [String: Double] = [:]
+    @State private var scatterTop: Double = 0
+
+    /// Lets each cover fly between Stack, Select and Scatter.
+    @Namespace private var coverSpace
+
     @State private var dbManager = SonexDBManager.shared
     @Environment(\.dismiss) private var dismiss
-    @Environment(TabRouter.self) private var tabRouter
 
     // Drag threshold to trigger a flip
     private let dragThreshold: CGFloat = 80
@@ -91,11 +117,9 @@ struct SingleCrateView: View {
                 contentView
             }
             .navigationTitle(crate.name)
-            .navigationBarTitleDisplayMode(viewMode == .grid ? .inline : .large)
+            .navigationBarTitleDisplayMode(viewMode == .stack ? .large : .inline)
             .toolbar {
-                // Protected crates (For Sale, Wishlist) have no settings or
-                // Select, so skip the item: an empty one drew a blank bubble.
-                if (viewMode == .stack && !isProtectedCrate) || shouldShowSelectButton {
+                if !vinylEntries.isEmpty || (viewMode == .stack && !isProtectedCrate) {
                     ToolbarItem(placement: .navigationBarTrailing) {
                         toolbarContent
                     }
@@ -118,12 +142,7 @@ struct SingleCrateView: View {
                 }
             }
         }
-        .onAppear {
-            tabRouter.hideDock()
-        }
-        .onDisappear {
-            tabRouter.showDock()
-        }
+        .hidesDock()
         .task { await loadVinylEntries() }
         // BUG-14: drop a deleted record from the stack immediately, then reload.
         .onReceive(NotificationCenter.default.publisher(for: .collectionDidChange)) { note in
@@ -198,11 +217,16 @@ struct SingleCrateView: View {
                 }
             }
             
-            if shouldShowSelectButton {
-                Button(viewMode == .stack ? "Select" : "Cancel") {
-                    toggleViewMode()
+            if !vinylEntries.isEmpty {
+                Picker("View", selection: Binding(get: { viewMode }, set: { setViewMode($0) })) {
+                    ForEach(availableModes, id: \.self) { mode in
+                        Image(systemName: mode.icon)
+                            .accessibilityLabel(mode.label)
+                            .tag(mode)
+                    }
                 }
-                .foregroundStyle(Color.sonexMilk)
+                .pickerStyle(.segmented)
+                .frame(width: CGFloat(availableModes.count) * 44)
             }
         }
     }
@@ -211,21 +235,24 @@ struct SingleCrateView: View {
         crate.name != "For Sale" && crate.name != "Wishlist"
     }
 
+    /// For Sale and Wishlist records can't be moved, so they have no Select.
+    private var availableModes: [ViewMode] {
+        shouldShowSelectButton ? ViewMode.allCases : [.stack, .scatter]
+    }
+
     // MARK: - Main content
 
     @ViewBuilder
     private var mainContent: some View {
+        // No container transition: each cover carries a matched geometry
+        // effect, so switching modes moves the covers themselves.
         Group {
             switch viewMode {
-            case .stack:
-                stackView
-                    .transition(.opacity.combined(with: .scale(scale: 0.9)))
-            case .grid:
-                gridView
-                    .transition(.opacity.combined(with: .scale(scale: 1.1)))
+            case .stack:   stackView
+            case .grid:    gridView
+            case .scatter: scatterView
             }
         }
-        .animation(.easeInOut(duration: 0.3), value: viewMode)
     }
     
     // MARK: - Stack view (original)
@@ -329,12 +356,6 @@ struct SingleCrateView: View {
                 }
             }
         }
-        .onAppear(){
-            tabRouter.hideDock()
-        }
-        .onDisappear {
-            tabRouter.showDock()
-        }
     }
     
     private func selectAllVinyls() {
@@ -407,6 +428,7 @@ struct SingleCrateView: View {
             }
         }
         .clipShape(RoundedRectangle(cornerRadius: CrateStack.cornerRadius))
+        .matchedGeometryEffect(id: vinyl.id, in: coverSpace)
         .overlay(
             RoundedRectangle(cornerRadius: CrateStack.cornerRadius)
                 .strokeBorder(
@@ -419,6 +441,68 @@ struct SingleCrateView: View {
         }
         .scaleEffect(selectedVinyls.contains(vinyl.id) ? 0.95 : 1.0)
         .animation(.spring(response: 0.3, dampingFraction: 0.7), value: selectedVinyls.contains(vinyl.id))
+    }
+
+    // MARK: - Scatter view (Nov 21)
+
+    /// Every cover spread across the screen like records dumped on a table.
+    /// Covers can be pushed aside (drag) to dig through; tap opens Album Details.
+    @ViewBuilder
+    private var scatterView: some View {
+        GeometryReader { geo in
+            let layout = ScatterLayout(ids: vinylEntries.map(\.id), in: geo.size)
+            ZStack {
+                ForEach(vinylEntries, id: \.id) { vinyl in
+                    let spot = layout.spots[vinyl.id] ?? ScatterLayout.Spot(center: .zero, rotation: 0, z: 0)
+                    let pushed = scatterOffsets[vinyl.id] ?? .zero
+                    let live = scatterDrag?.id == vinyl.id ? scatterDrag!.offset : .zero
+
+                    cardFace(vinyl: vinyl, isInteractive: true, stickerSize: max(18, layout.side / 5))
+                        .frame(width: layout.side, height: layout.side)
+                        .matchedGeometryEffect(id: vinyl.id, in: coverSpace)
+                        .rotationEffect(.degrees(spot.rotation))
+                        .shadow(color: .black.opacity(0.45), radius: 6, x: 0, y: 4)
+                        .scaleEffect(scatterDrag?.id == vinyl.id ? 1.08 : 1)
+                        .position(x: spot.center.x + pushed.width + live.width,
+                                  y: spot.center.y + pushed.height + live.height)
+                        .zIndex(scatterZ[vinyl.id] ?? spot.z)
+                        .onTapGesture {
+                            selectedVinyl = vinyl
+                            showingAlbumDetails = true
+                        }
+                        .gesture(
+                            DragGesture(minimumDistance: 6)
+                                .onChanged { value in
+                                    if scatterDrag?.id != vinyl.id {
+                                        scatterTop += 1
+                                        scatterZ[vinyl.id] = 10_000 + scatterTop
+                                    }
+                                    scatterDrag = (vinyl.id, value.translation)
+                                }
+                                .onEnded { value in
+                                    var total = pushed
+                                    total.width += value.translation.width
+                                    total.height += value.translation.height
+                                    scatterOffsets[vinyl.id] = total
+                                    scatterDrag = nil
+                                }
+                        )
+                        .accessibilityElement()
+                        .accessibilityLabel("\(vinyl.title) by \(vinyl.artist)")
+                        .accessibilityAddTraits(.isButton)
+                }
+            }
+            .frame(width: geo.size.width, height: geo.size.height)
+        }
+        .padding(.horizontal, 8)
+        .padding(.bottom, 16)
+        .overlay(alignment: .bottom) {
+            Text("Drag covers aside to dig · tap to open")
+                .font(.caption)
+                .foregroundStyle(Color.sonexMilk.opacity(0.45))
+                .padding(.bottom, 4)
+                .allowsHitTesting(false)
+        }
     }
 
     // MARK: - Back cards
@@ -439,6 +523,7 @@ struct SingleCrateView: View {
 
         cardFace(vinyl: vinylEntries[depth], isInteractive: false)
             .frame(width: CrateStack.cardSize, height: CrateStack.cardSize)
+            .matchedGeometryEffect(id: vinylEntries[depth].id, in: coverSpace)
             .scaleEffect(scale)
             .rotationEffect(.degrees(tiltDeg))
             .offset(y: yOff)
@@ -475,6 +560,7 @@ struct SingleCrateView: View {
         return AnyView(
             cardFace(vinyl: front, isInteractive: flipPhase == .idle)
                 .frame(width: CrateStack.cardSize, height: CrateStack.cardSize)
+                .matchedGeometryEffect(id: front.id, in: coverSpace)
                 .scaleEffect(scaleValue)
                 .rotationEffect(.degrees(rotation))
                 .offset(y: yOffset)
@@ -518,7 +604,7 @@ struct SingleCrateView: View {
     // MARK: - Card face
 
     @ViewBuilder
-    private func cardFace(vinyl: VinylEntry, isInteractive: Bool) -> some View {
+    private func cardFace(vinyl: VinylEntry, isInteractive: Bool, stickerSize: CGFloat = 40) -> some View {
         ZStack {
             if let url = vinyl.coverArtUrl, let img = preloadedImages[url] {
                 Image(uiImage: img)
@@ -534,7 +620,8 @@ struct SingleCrateView: View {
             RoundedRectangle(cornerRadius: CrateStack.cornerRadius)
                 .strokeBorder(Color.sonexMilk.opacity(0.08), lineWidth: 1)
         )
-        .coverStickers(CoverStickers(vinyl: vinyl, isWishlisted: isWishlistCrate, size: 40), inset: 10)
+        .coverStickers(CoverStickers(vinyl: vinyl, isWishlisted: isWishlistCrate, size: stickerSize),
+                       inset: stickerSize / 4)
     }
 
     /// Everything in the Wishlist crate is, by definition, wishlisted.
@@ -615,14 +702,13 @@ struct SingleCrateView: View {
 
     // MARK: - View mode management
     
-    private func toggleViewMode() {
-        withAnimation(.easeInOut(duration: 0.3)) {
-            if viewMode == .stack {
-                viewMode = .grid
-            } else {
-                viewMode = .stack
-                selectedVinyls.removeAll()
-            }
+    private func setViewMode(_ mode: ViewMode) {
+        guard mode != viewMode, flipPhase == .idle else { return }
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        withAnimation(.spring(response: 0.55, dampingFraction: 0.82)) {
+            if viewMode == .grid { selectedVinyls.removeAll() }
+            if mode == .scatter { scatterOffsets = [:]; scatterZ = [:] }   // fresh spread each time
+            viewMode = mode
         }
     }
     
@@ -800,4 +886,54 @@ struct SingleCrateView: View {
 
 private extension View {
     func asAnyView() -> AnyView { AnyView(self) }
+}
+
+// MARK: - Scatter layout
+
+/// Deterministic "dumped on a table" positions: a jittered grid so covers
+/// spread evenly, shuffled and tilted from each record's ID, so the same
+/// crate scatters the same way until the user pushes covers around.
+private struct ScatterLayout {
+    struct Spot { let center: CGPoint; let rotation: Double; let z: Double }
+
+    let side: CGFloat
+    let spots: [String: Spot]
+
+    init(ids: [String], in size: CGSize) {
+        let n = max(ids.count, 1)
+        let area = max(size.width * size.height, 1)
+        // Cover size: generous for small crates, overlapping for big ones.
+        side = min(150, max(64, (area / CGFloat(n)).squareRoot() * 1.05))
+
+        let usable = CGSize(width: max(size.width - side, 1), height: max(size.height - side, 1))
+        let cols = max(1, Int((Double(n) * Double(usable.width / usable.height)).squareRoot().rounded(.up)))
+        let rows = max(1, Int((Double(n) / Double(cols)).rounded(.up)))
+        let cell = CGSize(width: usable.width / CGFloat(cols), height: usable.height / CGFloat(rows))
+
+        // Shuffle which record lands in which cell, stably.
+        let order = ids.sorted { Self.hash($0, salt: 7) < Self.hash($1, salt: 7) }
+        var result: [String: Spot] = [:]
+        for (index, id) in order.enumerated() {
+            let col = index % cols, row = index / cols
+            let jx = (Self.unit(id, salt: 1) - 0.5) * cell.width * 0.7
+            let jy = (Self.unit(id, salt: 2) - 0.5) * cell.height * 0.7
+            let center = CGPoint(x: side / 2 + (CGFloat(col) + 0.5) * cell.width + jx,
+                                 y: side / 2 + (CGFloat(row) + 0.5) * cell.height + jy)
+            result[id] = Spot(center: center,
+                              rotation: (Self.unit(id, salt: 3) - 0.5) * 36,
+                              z: Self.unit(id, salt: 4) * 1000)
+        }
+        spots = result
+    }
+
+    /// FNV-1a: stable across launches (unlike `hashValue`, see BUG-20).
+    private static func hash(_ s: String, salt: UInt64) -> UInt64 {
+        var h: UInt64 = 0xcbf29ce484222325 ^ salt
+        for byte in s.utf8 { h = (h ^ UInt64(byte)) &* 0x100000001b3 }
+        return h
+    }
+
+    private static func unit(_ s: String, salt: UInt64) -> CGFloat {
+        CGFloat(hash(s, salt: salt) % 10_000) / 10_000
+    }
 }

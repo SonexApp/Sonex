@@ -103,7 +103,7 @@ struct GradingView: View {
                 Button(action: {
                     registrationData.nextStep()
                 }) {
-                    Text("Get Estimated Value")
+                    Text("Set Record Value")
                         .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)

@@ -155,23 +155,7 @@ struct UserDetailsView: View {
 // MARK: - View Components
 extension UserDetailsView {
     private func userAvatarView(for user: SonexUser) -> some View {
-        Circle()
-            .fill(avatarColor(for: user))
-            .frame(width: 80, height: 80)
-            .overlay {
-                Text(avatarInitials(for: user))
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(Color.sonexEspresso)
-            }
-    }
-    
-    private func avatarInitials(for user: SonexUser) -> String {
-        let displayName = user.displayName ?? user.username
-        return String(displayName.prefix(2).uppercased())
-    }
-    
-    private func avatarColor(for user: SonexUser) -> Color {
-        Color.avatar(for: user.id)
+        AvatarView(user: user, size: 80)
     }
     
     private var followButton: some View {
@@ -816,17 +800,9 @@ struct UserFollowingOverlayView: View {
                 .padding()
             } else {
                 List(following) { relation in
-                    NavigationLink(destination: UserDetailsView(userId: relation.user.userId)) {
+                    NavigationLink(destination: UserDetailsView(userId: relation.user.id)) {
                         HStack {
-                            // User avatar placeholder
-                            Circle()
-                                .fill(Color.sonexAccent)
-                                .frame(width: 44, height: 44)
-                                .overlay {
-                                    Text(relation.user.username.prefix(1).uppercased())
-                                        .font(.headline)
-                                        .foregroundStyle(Color.sonexEspresso)
-                                }
+                            AvatarView(user: relation.user, size: 44)
                             
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(relation.user.displayName ?? relation.user.username)
@@ -966,17 +942,9 @@ struct UserFollowersOverlayView: View {
                 .padding()
             } else {
                 List(followers) { relation in
-                    NavigationLink(destination: UserDetailsView(userId: relation.user.userId)) {
+                    NavigationLink(destination: UserDetailsView(userId: relation.user.id)) {
                         HStack {
-                            // User avatar placeholder
-                            Circle()
-                                .fill(Color.sonexAccent)
-                                .frame(width: 44, height: 44)
-                                .overlay {
-                                    Text(relation.user.username.prefix(1).uppercased())
-                                        .font(.headline)
-                                        .foregroundStyle(Color.sonexEspresso)
-                                }
+                            AvatarView(user: relation.user, size: 44)
                             
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(relation.user.displayName ?? relation.user.username)

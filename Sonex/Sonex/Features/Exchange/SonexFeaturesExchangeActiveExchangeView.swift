@@ -413,14 +413,23 @@ struct ActiveExchangeView: View {
     private var zoneA: some View {
         VStack(spacing: 16) {
             HStack(spacing: 0) {
-                // Counterparty (always on the left)
-                partyCard(
-                    user: vm.counterparty,
-                    stats: vm.counterpartyStats,
-                    listingCount: vm.counterpartyListingCount,
-                    label: "Counterparty",
-                    role: vm.isBuyer ? "Seller" : "Buyer"
-                )
+                // Counterparty (always on the left); tapping opens their profile.
+                NavigationLink {
+                    UserDetailsView(userId: vm.counterparty?.id ?? "")
+                        .hidesDock()
+                } label: {
+                    partyCard(
+                        user: vm.counterparty,
+                        stats: vm.counterpartyStats,
+                        listingCount: vm.counterpartyListingCount,
+                        label: "Counterparty",
+                        role: vm.isBuyer ? "Seller" : "Buyer"
+                    )
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(vm.counterparty == nil)
+                .accessibilityHint("Opens their profile")
 
                 // Swap icon bridge
                 Image(systemName: "arrow.left.arrow.right")
@@ -450,15 +459,7 @@ struct ActiveExchangeView: View {
         role: String
     ) -> some View {
         VStack(spacing: 10) {
-            // Avatar
-            Circle()
-                .fill(avatarColor(for: user))
-                .frame(width: 52, height: 52)
-                .overlay {
-                    Text(avatarInitials(for: user))
-                        .font(.system(size: 18, weight: .semibold))
-                        .foregroundStyle(Color.sonexEspresso)
-                }
+            AvatarView(user: user, size: 52)
 
             // Name + role badge
             VStack(spacing: 4) {
@@ -731,15 +732,6 @@ struct ActiveExchangeView: View {
 
     // MARK: - Avatar helpers
 
-    private func avatarInitials(for user: SonexUser?) -> String {
-        guard let user else { return "?" }
-        let name = user.displayName ?? user.username
-        return String(name.prefix(2).uppercased())
-    }
-
-    private func avatarColor(for user: SonexUser?) -> Color {
-        Color.avatar(for: user?.id ?? "")
-    }
 }
 
 // MARK: - Message Bubble

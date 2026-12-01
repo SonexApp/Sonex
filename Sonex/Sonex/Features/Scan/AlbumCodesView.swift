@@ -106,7 +106,7 @@ struct AlbumCodesView: View {
 
     private var codesForm: some View {
         VStack(spacing: 20) {
-            // Catalog number (pre-filled from search if available)
+            // Catalog number (optional; never pre-filled from search)
             codeField(
                 label: "CATALOG NUMBER",
                 placeholder: "e.g. CHESS-1234",

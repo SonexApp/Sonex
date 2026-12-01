@@ -16,6 +16,10 @@ struct ProfileTabView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var showingSignOutAlert = false
     @State private var userProfile: SonexUser?
+    // Profile photo (SNX-71)
+    @State private var showingPhotoFlow = false
+    @State private var isUpdatingPhoto = false
+    @State private var photoError: String?
     @State private var userStats: UserStats?
     @State private var isLoadingProfile = false
     @State private var isLoadingStats = false
@@ -39,6 +43,53 @@ struct ProfileTabView: View {
     @State private var showingDeletePostAlert = false
     @State private var postToDelete: DiscoverPost?
     
+    /// Own avatar: tap to add, change or remove the profile photo (SNX-71).
+    private var profilePhotoButton: some View {
+        Button { showingPhotoFlow = true } label: {
+            AvatarView(user: userProfile, size: 84)
+                .overlay {
+                    if isUpdatingPhoto {
+                        Circle().fill(Color.sonexEspresso.opacity(0.55))
+                        ProgressView().tint(Color.sonexMilk)
+                    }
+                }
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.sonexEspresso)
+                        .frame(width: 26, height: 26)
+                        .background(Color.sonexAccent, in: Circle())
+                        .overlay(Circle().stroke(Color.sonexEspresso, lineWidth: 2))
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(userProfile == nil || isUpdatingPhoto)
+        .accessibilityLabel("Profile photo")
+        .accessibilityHint("Add, change or remove your profile photo")
+    }
+
+    private func setProfilePhoto(_ image: UIImage) async {
+        isUpdatingPhoto = true
+        defer { isUpdatingPhoto = false }
+        do {
+            let url = try await dbManager.setAvatar(image, replacing: userProfile?.avatarUrl)
+            userProfile?.avatarUrl = url
+        } catch {
+            photoError = error.localizedDescription
+        }
+    }
+
+    private func removeProfilePhoto() async {
+        isUpdatingPhoto = true
+        defer { isUpdatingPhoto = false }
+        do {
+            try await dbManager.removeAvatar(currentUrl: userProfile?.avatarUrl)
+            userProfile?.avatarUrl = nil
+        } catch {
+            photoError = error.localizedDescription
+        }
+    }
+
     var body: some View {
         ZStack {
             SonexBackdrop()
@@ -47,9 +98,7 @@ struct ProfileTabView: View {
                 VStack(spacing: 24) {
                     // User Info Section
                     VStack(spacing: 6) {
-                    Image(systemName: "person.crop.circle.fill")
-                        .font(.system(size: 36))
-                        .foregroundStyle(Color.sonexAccent)
+                    profilePhotoButton
                     
                     if isLoadingProfile {
                         ProgressView()
@@ -297,6 +346,15 @@ struct ProfileTabView: View {
                 }
             }
         }
+        .photoCaptureFlow(
+            isPresented: $showingPhotoFlow,
+            options: PhotoCaptureOptions(
+                title: "Profile Photo", cameraHint: "Take a profile photo", crop: .circle,
+                onRemove: userProfile?.avatarUrl == nil ? nil : { Task { await removeProfilePhoto() } })
+        ) { image in
+            Task { await setProfilePhoto(image) }
+        }
+        .errorAlert($photoError)
         .sheet(isPresented: $showProfileCreation) {
             ProfileCreationView {
                 showProfileCreation = false
@@ -968,15 +1026,7 @@ struct FollowingOverlayView: View {
                     HStack {
                         NavigationLink(destination: UserDetailsView(userId: relation.user.id)) {
                             HStack {
-                                // User avatar placeholder
-                                Circle()
-                                    .fill(Color.sonexAccent)
-                                    .frame(width: 44, height: 44)
-                                    .overlay {
-                                        Text(relation.user.username.prefix(1).uppercased())
-                                            .font(.headline)
-                                            .foregroundStyle(Color.sonexEspresso)
-                                    }
+                                AvatarView(user: relation.user, size: 44)
                                 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(relation.user.displayName ?? relation.user.username)
@@ -1296,15 +1346,7 @@ struct FollowersOverlayView: View {
                         HStack {
                             NavigationLink(destination: UserDetailsView(userId: relation.user.id)) {
                                 HStack {
-                                    // User avatar placeholder
-                                    Circle()
-                                        .fill(Color.sonexAccent)
-                                        .frame(width: 44, height: 44)
-                                        .overlay {
-                                            Text(relation.user.username.prefix(1).uppercased())
-                                                .font(.headline)
-                                                .foregroundStyle(Color.sonexEspresso)
-                                        }
+                                    AvatarView(user: relation.user, size: 44)
                                     
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(relation.user.displayName ?? relation.user.username)
@@ -1645,22 +1687,9 @@ struct UserSearchResultView: View {
     let isFollowing: Bool
     let onFollowTap: () -> Void
     
-    private var initials: String {
-        let displayName = user.displayName ?? user.username
-        return String(displayName.prefix(2).uppercased())
-    }
-    
     var body: some View {
         HStack(spacing: 12) {
-            // Avatar
-            Circle()
-                .fill(avatarColor)
-                .frame(width: 44, height: 44)
-                .overlay {
-                    Text(initials)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(Color.sonexEspresso)
-                }
+            AvatarView(user: user, size: 44)
             
             // User Info
             VStack(alignment: .leading, spacing: 2) {
@@ -1697,9 +1726,6 @@ struct UserSearchResultView: View {
         .padding(.vertical, 8)
     }
     
-    private var avatarColor: Color {
-        Color.avatar(for: user.id)
-    }
 }
 
 // MARK: - Edit Profile View

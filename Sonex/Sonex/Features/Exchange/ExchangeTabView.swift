@@ -132,8 +132,7 @@ struct ExchangeTabView: View {
                     exchange: exchange,
                     currentUserId: vm.currentSonexUserId ?? ""
                 )
-                .onAppear  { router.hideDock() }
-                .onDisappear { router.showDock() }
+                .hidesDock()
             }
             // ── Data load task ────────────────────────────────────────────────
             // Kept separate from the Realtime subscription so that a SwiftUI
@@ -336,14 +335,7 @@ private struct ActiveExchangeRow: View {
     }
 
     private var avatarView: some View {
-        Circle()
-            .fill(avatarColor)
-            .frame(width: 44, height: 44)
-            .overlay {
-                Text(initials)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Color.sonexEspresso)
-            }
+        AvatarView(user: counterparty, size: 44)
     }
 
     private var counterpartyName: String {
@@ -362,15 +354,6 @@ private struct ActiveExchangeRow: View {
         return exchange.status.isOpen && lastActor != me
     }
 
-    private var initials: String {
-        guard let cp = counterparty else { return "?" }
-        let name = cp.displayName ?? cp.username
-        return String(name.prefix(2).uppercased())
-    }
-
-    private var avatarColor: Color {
-        Color.avatar(for: counterparty?.id ?? "")
-    }
 }
 
 // MARK: - ExchangeStatusPill

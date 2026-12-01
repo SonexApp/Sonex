@@ -3,7 +3,7 @@
 //  Sonex
 //
 //  Make an offer on a vinyl record listed in a public crate.
-//  Reached from the "Message Seller" button on PublicVinylCard.
+//  Reached from the "Make Offer" button in a public crate (PublicCrateView).
 //
 //  Zone 1 — Target record (prefilled, read-only)
 //  Zone 2 — Offer type: Trade (1-for-1 from own crates) or Buy (cash amount)

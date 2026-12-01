@@ -64,14 +64,7 @@ extension DiscoverPost {
 // MARK: - Timing
 
 extension DiscoverPost {
-    private static func parseDate(_ s: String?) -> Date? {
-        guard let s else { return nil }
-        let f = ISO8601DateFormatter()
-        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let d = f.date(from: s) { return d }
-        f.formatOptions = [.withInternetDateTime]
-        return f.date(from: s)
-    }
+    private static func parseDate(_ s: String?) -> Date? { SonexDate.parse(s) }
 
     public var startDate: Date? { Self.parseDate(startsAt) }
     public var endDate: Date? { Self.parseDate(expiresAt) }

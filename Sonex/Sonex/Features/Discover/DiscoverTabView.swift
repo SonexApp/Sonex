@@ -36,7 +36,7 @@ extension DiscoverPostType {
     
     /// Returns the types available for user creation
     static var userCreatableTypes: [DiscoverPostType] {
-        return [.crateDrop, .recordSwap, .collectionSale, .scouting, .djSet]
+        return [.crateDrop, .recordSwap, .collectionSale, .scouting, .djSet, .event]
     }
     
     /// Returns the types available for free users
@@ -46,7 +46,7 @@ extension DiscoverPostType {
     
     /// Returns the types available for signature users only
     static var signatureUserOnlyTypes: [DiscoverPostType] {
-        return [.recordSwap, .collectionSale, .scouting]
+        return [.recordSwap, .collectionSale, .scouting, .event]  // Special Events: Signature (Nov 21)
     }
     
     /// Returns whether this type supports RSVP functionality
@@ -72,9 +72,9 @@ extension DiscoverPostType {
     /// Returns whether this type supports crate linking
     var supportsCrateLinking: Bool {
         switch self {
-        case .crateDrop, .recordSwap, .scouting, .djSet:
+        case .crateDrop, .recordSwap, .scouting, .djSet, .event:
             return true
-        case .collectionSale, .recordStore, .listeningSpace, .dancingBar, .event:
+        case .collectionSale, .recordStore, .listeningSpace, .dancingBar:
             return false
         }
     }
@@ -82,9 +82,9 @@ extension DiscoverPostType {
     /// Returns whether this type supports record linking
     var supportsRecordLinking: Bool {
         switch self {
-        case .scouting:
+        case .scouting, .event:   // Special Events can feature one record (optional)
             return true
-        case .crateDrop, .recordSwap, .collectionSale, .djSet, .recordStore, .listeningSpace, .dancingBar, .event:
+        case .crateDrop, .recordSwap, .collectionSale, .djSet, .recordStore, .listeningSpace, .dancingBar:
             return false
         }
     }
@@ -760,7 +760,7 @@ struct DiscoverPostDetailView: View {
     private var recordPreviewSection: some View {
         if let recordId = post.recordId {
             VStack(alignment: .leading, spacing: 16) {
-                Text("Looking For")
+                Text(post.type == .event ? "Featured Record" : "Looking For")
                     .font(.headline)
                 
                 if let record = linkedRecord {
@@ -1512,217 +1512,6 @@ struct RSVPOptionButton: View {
     }
 }
 
-// MARK: - Public Crate View
-struct PublicCrateView: View {
-    let crate: Crate
-    @State private var vinylEntries: [VinylEntry] = []
-    @State private var isLoading = true
-    @State private var currentUserId: String?
-    /// Viewer's wishlist (album match keys), to sticker albums they're looking for.
-    @State private var wishlistKeys: Set<String> = []
-    @State private var dbManager = SonexDBManager.shared
-    @Environment(\.dismiss) private var dismiss
-
-    /// True when the signed-in user owns this crate — used to suppress the offer button.
-    private var isOwner: Bool {
-        guard let currentUserId else { return false }
-        return crate.owner_id == currentUserId
-    }
-
-    var body: some View {
-        NavigationStack {
-            ScrollView {
-                if isLoading {
-                    VStack(spacing: 16) {
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle())
-                            .scaleEffect(1.2)
-                        Text("Loading crate...")
-                            .font(.subheadline)
-                            .foregroundColor(Color.sonexTextSecondary)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding()
-                } else if vinylEntries.isEmpty {
-                    VStack(spacing: 16) {
-                        Image(systemName: "music.note.house")
-                            .font(.system(size: 48))
-                            .foregroundColor(Color.sonexTextSecondary)
-                        Text("This crate is empty")
-                            .font(.title2)
-                            .fontWeight(.semibold)
-                        Text("No records have been added to this crate yet.")
-                            .font(.subheadline)
-                            .foregroundColor(Color.sonexTextSecondary)
-                            .multilineTextAlignment(.center)
-                    }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .padding()
-                } else {
-                    LazyVGrid(columns: [
-                        GridItem(.flexible(), spacing: 16),
-                        GridItem(.flexible(), spacing: 16)
-                    ], spacing: 16) {
-                        ForEach(vinylEntries, id: \.id) { vinyl in
-                            PublicVinylCard(
-                                vinyl: vinyl,
-                                isOwner: isOwner,
-                                isOnViewersWishlist: !isOwner && wishlistKeys.contains(vinyl.albumMatchKey)
-                            )
-                        }
-                    }
-                    .padding()
-                }
-            }
-            .background(Color.sonexBackground)
-            .navigationTitle(crate.name)
-            .navigationBarTitleDisplayMode(.large)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        dismiss()
-                    }
-                }
-            }
-        }
-        .task {
-            await loadData()
-        }
-    }
-
-    private func loadData() async {
-        async let entriesTask = dbManager.fetchVinylEntries(inCrate: crate.id)
-        async let userIdTask = dbManager.getCurrentSonexUserId()
-        async let wishlistTask = dbManager.wishlistAlbumKeys()
-        wishlistKeys = await wishlistTask
-
-        do {
-            let (entries, userId) = try await (entriesTask, userIdTask)
-            self.vinylEntries = entries
-            self.currentUserId = userId
-        } catch {
-            print("Failed to load crate data: \(error)")
-        }
-        self.isLoading = false
-    }
-}
-
-// MARK: - Public Vinyl Card
-struct PublicVinylCard: View {
-    let vinyl: VinylEntry
-    /// When true the viewer owns the crate, so the offer/message button is hidden.
-    var isOwner: Bool = false
-    /// The same album is on the viewer's wishlist (SNX-67).
-    var isOnViewersWishlist: Bool = false
-    @State private var showingMakeOffer = false
-
-    private var formattedPrice: String? {
-        guard vinyl.forSale, let price = vinyl.askingPrice, price > 0 else { return nil }
-        return String(format: "$%.0f", price)
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            // Cover Art — tapping navigates to AlbumDetailsView
-            NavigationLink(destination: AlbumDetailsView(vinyl: vinyl)) {
-                coverArtImage
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
-                    .overlay(alignment: .topTrailing) {
-                        if let price = formattedPrice {
-                            Text(price)
-                                .font(.caption2)
-                                .fontWeight(.bold)
-                                .foregroundColor(Color.sonexMilk)
-                                .padding(.horizontal, 6)
-                                .padding(.vertical, 3)
-                                .background(Color.sonexSuccess, in: RoundedRectangle(cornerRadius: 4))
-                                .padding(6)
-                        }
-                    }
-                    .coverStickers(CoverStickers(vinyl: vinyl, isWishlisted: isOnViewersWishlist, size: 26), inset: 6)
-            }
-            .buttonStyle(.plain)
-
-            // Title, artist, and optional action button
-            VStack(alignment: .leading, spacing: 6) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(vinyl.title)
-                        .font(.caption)
-                        .fontWeight(.medium)
-                        .lineLimit(2)
-
-                    Text(vinyl.artist)
-                        .font(.caption2)
-                        .foregroundColor(Color.sonexTextSecondary)
-                        .lineLimit(1)
-                }
-
-                // "Message Seller" button — only for records listed for sale that the viewer doesn't own
-                if vinyl.forSale && !isOwner {
-                    Button {
-                        showingMakeOffer = true
-                    } label: {
-                        Label("Message Seller", systemImage: "message")
-                            .font(.caption2)
-                            .fontWeight(.medium)
-                            .foregroundColor(Color.sonexTextOnAccent)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 6)
-                            .background(Color.sonexAccent, in: RoundedRectangle(cornerRadius: 6))
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-        .sheet(isPresented: $showingMakeOffer) {
-            MakeOfferView(targetRecord: vinyl)
-        }
-    }
-
-    @ViewBuilder
-    private var coverArtImage: some View {
-        CoverImage(url: vinyl.coverArtUrl) { phase in
-            switch phase {
-            case .success(let image):
-                image
-                    .resizable()
-                    .aspectRatio(1, contentMode: .fill)
-            case .failure(_):
-                Rectangle()
-                    .fill(Color.sonexSurfaceElevated)
-                    .aspectRatio(1, contentMode: .fit)
-                    .overlay(
-                        Image(systemName: "music.note")
-                            .font(.title)
-                            .foregroundColor(Color.sonexTextSecondary)
-                    )
-            case .empty:
-                Rectangle()
-                    .fill(Color.sonexSurfaceElevated)
-                    .aspectRatio(1, contentMode: .fit)
-                    .overlay(
-                        ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle())
-                            .scaleEffect(0.8)
-                    )
-            @unknown default:
-                Rectangle()
-                    .fill(Color.sonexSurfaceElevated)
-                    .aspectRatio(1, contentMode: .fit)
-                    .overlay(
-                        Image(systemName: "music.note")
-                            .font(.title)
-                            .foregroundColor(Color.sonexTextSecondary)
-                    )
-            }
-        }
-    }
-}
 // MARK: - Create Discover Post View
 struct CreateDiscoverPostView: View {
     let viewModel: DiscoverViewModel
@@ -1786,6 +1575,8 @@ struct CreateDiscoverPostView: View {
     @State private var dbManager = SonexDBManager.shared
     @State private var userCrates: [CrateWithCount] = []
     @State private var wishlistRecords: [VinylEntry] = []
+    /// The user's own records (not the wishlist), for a Special Event's featured record.
+    @State private var collectionRecords: [VinylEntry] = []
     @State private var currentUser: SonexUser?
     
     enum CrateDropExpiration: String, CaseIterable {
@@ -1896,7 +1687,11 @@ struct CreateDiscoverPostView: View {
             }
             .sheet(isPresented: $showingRecordSelection) {
                 RecordSelectionSheet(
-                    records: wishlistRecords,
+                    records: selectedType == .event ? collectionRecords : wishlistRecords,
+                    emptyTitle: selectedType == .event ? "No Records" : "No Wishlist Records",
+                    emptyMessage: selectedType == .event
+                        ? "Add records to your collection to feature one in an event"
+                        : "Add records to your wishlist to use them in scouting posts",
                     selectedRecord: selectedRecord,
                     onSelection: { record in
                         selectedRecord = record
@@ -2051,7 +1846,7 @@ struct CreateDiscoverPostView: View {
     
     @ViewBuilder
     private var recordSection: some View {
-        Section("Looking For") {
+        Section(selectedType == .event ? "Featured Record (optional)" : "Looking For") {
             if let record = selectedRecord {
                 HStack {
                     CoverImage(url: record.coverArtUrl) { phase in
@@ -2093,12 +1888,18 @@ struct CreateDiscoverPostView: View {
                     .font(.caption)
                 }
             } else {
-                Button("Select Record from Wishlist") {
+                Button(selectedType == .event ? "Select a Record" : "Select Record from Wishlist") {
                     showingRecordSelection = true
                 }
             }
-            
-            Text("Select a record from your wishlist that you're looking for")
+            if selectedType == .event, selectedRecord != nil {
+                Button("Remove Record", role: .destructive) { selectedRecord = nil }
+                    .font(.caption)
+            }
+
+            Text(selectedType == .event
+                 ? "Feature a record from your collection that relates to the event"
+                 : "Select a record from your wishlist that you're looking for")
                 .font(.caption)
                 .foregroundColor(Color.sonexTextSecondary)
         }
@@ -2265,11 +2066,23 @@ struct CreateDiscoverPostView: View {
             if let wishlistCrate = crates.first(where: { $0.name.lowercased() == "wishlist" }) {
                 wishlistEntries = try await dbManager.fetchVinylEntries(inCrate: wishlistCrate.id)
             }
-            
+
+            // Owned records (every crate but the wishlist) for Special Events.
+            var owned: [VinylEntry] = []
+            var seen = Set<String>()
+            for crate in crates where crate.name.lowercased() != "wishlist" {
+                for entry in (try? await dbManager.fetchVinylEntries(inCrate: crate.id)) ?? []
+                where seen.insert(entry.id).inserted {
+                    owned.append(entry)
+                }
+            }
+            owned.sort { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+
             await MainActor.run {
                 self.userCrates = crates
                 self.currentUser = user
                 self.wishlistRecords = wishlistEntries
+                self.collectionRecords = owned
             }
         } catch {
             print("Failed to load user data: \(error)")
@@ -2285,7 +2098,7 @@ struct CreateDiscoverPostView: View {
         default:
             if selectedCrate?.id == forSale?.id { selectedCrate = nil }
         }
-        if selectedType == .scouting { selectedRecord = nil }
+        if selectedType == .scouting || selectedType == .event { selectedRecord = nil }
         applyDefaultCopy()
     }
 
@@ -2308,7 +2121,9 @@ struct CreateDiscoverPostView: View {
             copy = ("\(possessive) Collection Sale", "Downsizing my collection. Everything's tagged and priced.")
         case .djSet:
             copy = ("\(name) Live", "Spinning vinyl all night. Come through!")
-        case .event, .recordStore, .listeningSpace, .dancingBar:
+        case .event:
+            copy = ("\(possessive) Special Event", "Listening party, release or pop-up. RSVP so I know you're coming.")
+        case .recordStore, .listeningSpace, .dancingBar:
             copy = ("", "")
         }
         if title.isEmpty || title == defaultTitle { title = copy.title }
@@ -3031,6 +2846,8 @@ struct SearchRadiusIndicator: View {
 // MARK: - Record Selection Sheet
 struct RecordSelectionSheet: View {
     let records: [VinylEntry]
+    var emptyTitle = "No Wishlist Records"
+    var emptyMessage = "Add records to your wishlist to use them in scouting posts"
     let selectedRecord: VinylEntry?
     let onSelection: (VinylEntry) -> Void
     
@@ -3045,11 +2862,11 @@ struct RecordSelectionSheet: View {
                             .font(.system(size: 48))
                             .foregroundColor(Color.sonexTextSecondary)
                         
-                        Text("No Wishlist Records")
+                        Text(emptyTitle)
                             .font(.title2)
                             .fontWeight(.semibold)
                         
-                        Text("Add records to your wishlist to use them in scouting posts")
+                        Text(emptyMessage)
                             .font(.subheadline)
                             .foregroundColor(Color.sonexTextSecondary)
                             .multilineTextAlignment(.center)

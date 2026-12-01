@@ -28,7 +28,7 @@ extension DiscoverPostType {
         case .recordStore:    return "Record Store"
         case .dancingBar:     return "Dancing Bar"
         case .listeningSpace: return "Listening Space"
-        case .event:          return "Event"
+        case .event:          return "Special Event"
         }
     }
 
@@ -72,7 +72,7 @@ extension DiscoverPostType {
         case .recordStore:    return "Record store location"
         case .dancingBar:     return "Venue for live music performances"
         case .listeningSpace: return "Space for listening to vinyl records"
-        case .event:          return "General event or meetup"
+        case .event:          return "Listening party, release, signing or pop-up (Signature)"
         }
     }
 
