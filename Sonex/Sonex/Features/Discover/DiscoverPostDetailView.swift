@@ -361,23 +361,7 @@ struct DiscoverPostDetailView: View {
 
     private func card<Content: View>(title: String, trailing: String? = nil,
                                     @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(title.uppercased())
-                    .font(.caption.weight(.bold))
-                    .tracking(1.2)
-                    .foregroundStyle(tint)
-                Spacer()
-                if let trailing {
-                    Text(trailing).font(.caption).foregroundStyle(Color.sonexMilk.opacity(0.6))
-                }
-            }
-            content()
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(16)
-        .background(Color.sonexSurface.opacity(0.75), in: RoundedRectangle(cornerRadius: 20))
-        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.sonexMilk.opacity(0.08)))
+        SonexCard(title: title, tint: tint, trailing: trailing, content: content)
     }
 
     @ViewBuilder
