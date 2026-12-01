@@ -17,6 +17,8 @@ struct RootView: View {
     @State private var detailsVinyl: VinylEntry?
     @State private var isAppActive = true
     @State private var showingTermsAcceptance = false
+    /// SNX-87: shown when a tapped tag has no record yet.
+    @State private var tagNotice: String?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -41,11 +43,20 @@ struct RootView: View {
                 AlbumDetailsView(vinyl: vinyl)
             }
         }
-        // sonex:// links are taken by the app-level handler (SonexApp) and
-        // arrive through `lastBackgroundTagHash` below, so they're handled once
-        // (BUG-24). Only the https App Clip links come through here.
+        // Tag links (https://sonex-app.com/tag/… and old sonex:// ones) are
+        // taken by the app-level handler (SonexApp) and arrive through
+        // `lastBackgroundTagHash` below, so they're handled once (BUG-24).
+        // Profile-code links (/u/<token>) open a Quick Swap (SNX-83).
         .onOpenURL { url in
-            if url.scheme != "sonex" { handleIncomingURL(url) }
+            if let token = ReceiveCodeLink.token(from: url.absoluteString) {
+                QuickSwapLinks.shared.pendingToken = token
+                router.navigate(to: .exchange)
+            }
+        }
+        .alert("Spin Tag", isPresented: Binding(get: { tagNotice != nil }, set: { if !$0 { tagNotice = nil } })) {
+            Button("OK", role: .cancel) { tagNotice = nil }
+        } message: {
+            Text(tagNotice ?? "")
         }
         .onReceive(backgroundNFCManager.$lastBackgroundTagHash) { tagHash in
             guard tagHash != nil, let pending = backgroundNFCManager.consumePendingTag() else { return }
@@ -85,10 +96,6 @@ struct RootView: View {
         .onChange(of: showingAlbumDetails) { _, isShowing in
             print("🔄 Album details sheet state changed: \(isShowing)")
         }
-        .onReceive(NotificationCenter.default.publisher(for: .backgroundNFCDetected)) { notification in
-            print("📡 Received backgroundNFCDetected notification")
-            handleBackgroundNFCDetection(notification)
-        }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             isAppActive = true
             print("🟢 App became active")
@@ -99,63 +106,8 @@ struct RootView: View {
         }
     }
 
-    // MARK: - Deep link + App Clip URL handling
-    //
-    // Handles two URL schemes:
-    // 1. App Clip experience URLs: https://sonex.app/tag/{nfcTagHash}
-    // 2. NFC redirect URLs: sonex://album/{nfcTagHash}
-    //
-    // For NFC URLs, we look up the vinyl entry and show album details
+    // MARK: - Spin Tag links
 
-    private func handleIncomingURL(_ url: URL) {
-        print("🔗 Received URL: \(url)")
-        
-        // Handle sonex:// scheme (from NFC tags)
-        if url.scheme == "sonex" {
-            handleSonexURL(url)
-            return
-        }
-        
-        // Handle https://sonex.app URLs (App Clip experience)
-        guard url.host == "sonex.app",
-              url.pathComponents.count == 3,
-              url.pathComponents[1] == "tag" else { return }
-
-        let _ = url.pathComponents[2]
-        router.navigate(to: .scan)
-        // NFCManager picks up the hash and resolves it
-        // without requiring a physical tap
-        // nfcManager.resolveTagHash(tagHash)  ← wire up in Week 2
-    }
-    
-    private func handleSonexURL(_ url: URL) {
-        guard let nfcTagHash = SpinTag.tagId(from: url) else {
-            print("❌ Invalid Sonex URL format: \(url)")
-            return
-        }
-        lookupAndShowAlbum(for: nfcTagHash)
-    }
-    
-    private func handleBackgroundNFCDetection(_ notification: Notification) {
-        guard let userInfo = notification.userInfo else { 
-            print("❌ No userInfo in background NFC notification")
-            return 
-        }
-        
-        print("📱 Handling background NFC detection")
-        
-        // Handle both direct tagHash and URL formats
-        if let tagHash = userInfo["tagHash"] as? String {
-            print("🏷️ Got tag hash directly: \(tagHash)")
-            lookupAndShowAlbum(for: tagHash)
-        } else if let url = userInfo["url"] as? URL {
-            print("🔗 Got URL from background NFC: \(url)")
-            handleIncomingURL(url)
-        } else {
-            print("❌ No valid data in background NFC notification")
-        }
-    }
-    
     private func lookupAndShowAlbum(for tagHash: String) {
         print("🔍 Looking up vinyl for NFC tag: \(tagHash)")
         
@@ -185,31 +137,16 @@ struct RootView: View {
                             showingAlbumDetails = true
                         }
                     } else {
-                        print("❌ No vinyl found for NFC tag: \(tagHash)")
-                        // Could show an error or redirect to scan tab
-                        router.navigate(to: .scan)
+                        // SNX-87: an unlinked (e.g. pre-encoded) tag.
+                        tagNotice = "This Spin Tag isn't linked to a record yet. To link it to one of yours, open the record and tap Add Tag."
                     }
                 }
             } catch {
                 print("❌ Error looking up vinyl: \(error.localizedDescription)")
                 await MainActor.run {
-                    // Fallback to scan tab
-                    router.navigate(to: .scan)
+                    tagNotice = "Couldn't open this Spin Tag: \(error.localizedDescription)"
                 }
             }
         }
-    }
-    
-    // MARK: - Debug Helper
-    /// For testing background NFC detection manually
-    private func testBackgroundNFCDetection(tagHash: String = "test-hash-123") {
-        print("🧪 Testing background NFC detection with hash: \(tagHash)")
-        
-        // Simulate the notification that would be sent by BackgroundNFCManager
-        NotificationCenter.default.post(
-            name: .backgroundNFCDetected,
-            object: nil,
-            userInfo: ["tagHash": tagHash]
-        )
     }
 }

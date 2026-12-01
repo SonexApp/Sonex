@@ -36,8 +36,11 @@ class BackgroundNFCManager: NSObject, ObservableObject {
     /// a Spin Tag opens the app with that URL; the tag is held here until
     /// RootView shows the album, so a tap that cold-launches the app (before
     /// sign-in has restored and RootView exists) isn't lost, and it's shown once.
+    ///
+    /// SNX-85: tags now hold `https://sonex-app.com/tag/<id>`, which arrives
+    /// here as a universal link; old `sonex://` tags still work.
     func handleBackgroundNFCLaunch(with url: URL) {
-        guard url.scheme == "sonex", let tagHash = SpinTag.tagId(from: url) else { return }
+        guard let tagHash = SpinTag.tagId(from: url) else { return }
         print("🏷️ Opened from Spin Tag: \(url)")
         lastBackgroundTagHash = tagHash
     }

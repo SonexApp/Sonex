@@ -54,6 +54,8 @@ struct AlbumDetailsView: View {
     @State private var artifactPendingDelete: Artifact?
     @Environment(\.dismiss) private var dismiss
     
+    @State private var showingMakeOffer = false
+
     init(vinyl: VinylEntry) {
         self._vinyl = State(initialValue: vinyl)
     }
@@ -98,6 +100,19 @@ struct AlbumDetailsView: View {
                         
                         settingsSection
 
+                        // SNX-87: someone else's listed record (e.g. from a
+                        // tapped Spin Tag) can be offered on right here.
+                        if currentUser != nil && !isCurrentUserOwner && vinyl.forSale && !isInWishlistCrate {
+                            Button { showingMakeOffer = true } label: {
+                                Label("Make Offer", systemImage: "arrow.left.arrow.right")
+                                    .font(.headline)
+                                    .foregroundStyle(Color.sonexEspresso)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 50)
+                                    .background(Color.sonexAccent, in: RoundedRectangle(cornerRadius: 12))
+                            }
+                        }
+
                         // Artifacts: owner only (the server shares them with
                         // the current owner alone); none for wishlist items.
                         if shouldShowOwnerControls && !isInWishlistCrate {
@@ -128,6 +143,9 @@ struct AlbumDetailsView: View {
             options: PhotoCaptureOptions(title: "Album Cover", cameraHint: "Take a photo of the album cover", crop: .square)
         ) { image in
             Task { await uploadCoverArt(image) }
+        }
+        .sheet(isPresented: $showingMakeOffer) {
+            MakeOfferView(targetRecord: vinyl)
         }
         .sheet(isPresented: $showingAddArtifact) {
             AddArtifactSheet(vinyl: vinyl) { artifact in
@@ -1368,10 +1386,8 @@ struct AlbumDetailsView: View {
         defer { isLinkingTag = false }
         let vinylId = vinyl.id
         do {
-            let tagId = try await nfcManager.linkTag { tagId in
-                if let linked = try await dbManager.checkNFCTagRegistration(tagHash: tagId), linked.id != vinylId {
-                    throw SonexDBError.tagAlreadyLinked
-                }
+            let tagId = try await nfcManager.linkTag { contents in
+                try await dbManager.spinTagIdToLink(for: contents, vinylId: vinylId)
             }
             try await dbManager.updateVinylField(entryId: vinyl.id, .nfcTagHash, to: tagId)
             vinyl.nfcTagHash = tagId

@@ -26,6 +26,7 @@ struct ProfileTabView: View {
     @State private var showProfileCreation = false
     @State private var showingEditProfile = false
     @State private var showingSettingsMenu = false
+    @State private var showingMyCode = false
     
     // Stat overlays
     @State private var showingCratesOverlay = false
@@ -324,6 +325,16 @@ struct ProfileTabView: View {
                     }
                     #endif
                     
+                    // SNX-83c: the code a seller scans for a Quick Swap.
+                    if userProfile != nil {
+                        Button { showingMyCode = true } label: {
+                            Image(systemName: "qrcode")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(Color.sonexAccent)
+                        }
+                        .accessibilityLabel("My Code")
+                    }
+
                     // Edit Profile Button
                     if userProfile != nil {
                         Button {
@@ -355,6 +366,7 @@ struct ProfileTabView: View {
             Task { await setProfilePhoto(image) }
         }
         .errorAlert($photoError)
+        .sheet(isPresented: $showingMyCode) { MyCodeView() }
         .sheet(isPresented: $showProfileCreation) {
             ProfileCreationView {
                 showProfileCreation = false

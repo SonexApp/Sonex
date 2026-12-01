@@ -2,49 +2,53 @@
 //  SpinTag.swift
 //  Sonex
 //
-//  What a Spin Tag holds and how its ID is read back (REQ-04, SNX-65).
+//  What a Spin Tag holds and how its ID is read back (REQ-04, SNX-65, SNX-85).
 //
-//  A linked tag stores `sonex://album/<tag id>`; iOS opens that URL when the
-//  tag is tapped (background tag reading), and the app looks the record up by
-//  `vinyl_entries.nfc_tag_hash`.
+//  A linked tag stores `https://sonex-app.com/tag/<tag id>` (SpinTagLink in
+//  SonexShared). Tapping it opens the app (universal link) or the website,
+//  and the app looks the record up by `vinyl_entries.nfc_tag_hash`. Older
+//  tags hold `sonex://album/<id>` and keep working.
 //
-//  🐞 BUG-20 (fixed Nov 19): foreground scans derived the ID from Swift's
-//  `String.hashValue`, which is randomized on every launch, so re-scanning a
-//  linked tag never found its record. The ID is now read from the stored URL;
-//  other tags get a stable SHA-256 of their contents.
+//  Tag ids come from the server (`issue_spin_tag`), so a blank tag reads as
+//  `blank` here and the caller asks the server for an id before writing.
 //
 
 import CoreNFC
-import CryptoKit
 import Foundation
+import SonexShared
 
 enum SpinTag {
+    /// What a scan found on the tag.
+    struct Contents: Equatable {
+        /// The Sonex tag id, or nil for a blank / non-Sonex tag.
+        let id: String?
+        /// True when the tag already holds the current https link for `id`
+        /// (pre-encoded by the supplier, or written by this version), so it
+        /// doesn't need writing again.
+        let isCurrentFormat: Bool
+
+        static let blank = Contents(id: nil, isCurrentFormat: false)
+    }
+
     /// The URL written to a tag for a given tag ID.
-    static func url(for tagId: String) -> String { "sonex://album/\(tagId)" }
+    static func url(for tagId: String) -> String { SpinTagLink.url(for: tagId) }
 
-    /// The tag ID inside a Sonex tag URL, if it is one.
-    static func tagId(from url: URL) -> String? {
-        guard url.scheme == "sonex", url.host == "album",
-              url.pathComponents.count == 2 else { return nil }
-        let id = url.pathComponents[1]
-        return id.isEmpty ? nil : id
-    }
+    /// The tag ID inside a Sonex tag URL (current or legacy), if it is one.
+    static func tagId(from url: URL) -> String? { SpinTagLink.parse(url)?.id }
 
-    /// A new ID for a blank tag.
-    static func newTagId() -> String { "spin_" + UUID().uuidString.lowercased() }
-
-    /// The stable ID for a tag's NDEF message: the Sonex ID when the tag holds
-    /// a Sonex URL, otherwise a hash of the records (same tag → same ID).
-    static func tagId(from message: NFCNDEFMessage) -> String {
+    /// Reads a tag's NDEF message.
+    static func contents(of message: NFCNDEFMessage?) -> Contents {
+        guard let message else { return .blank }
         for record in message.records {
-            if let url = record.wellKnownTypeURIPayload(), let id = tagId(from: url) { return id }
+            if let url = record.wellKnownTypeURIPayload(), let link = SpinTagLink.parse(url) {
+                return Contents(id: link.id, isCurrentFormat: link.format == .current)
+            }
         }
-        var bytes = Data()
-        for record in message.records {
-            bytes.append(record.type)
-            bytes.append(record.payload)
-        }
-        let digest = SHA256.hash(data: bytes)
-        return "ndef_" + digest.map { String(format: "%02x", $0) }.joined()
+        return .blank
     }
+}
+
+extension SpinTag {
+    /// Placeholder id a scan reports for a blank / non-Sonex tag.
+    static let blankId = "blank"
 }

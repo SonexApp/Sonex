@@ -35,9 +35,13 @@ struct NFCScanFailure: LocalizedError {
 class NFCManager: NSObject {
     // Public properties
     private(set) var isScanning = false
+    /// The last scanned tag's id, or `SpinTag.blankId` for a blank / non-Sonex
+    /// tag (the caller asks the server for a new id, SNX-85).
     private(set) var scannedTagHash: String? {
         didSet { if let scannedTagHash { finishScan(.success(scannedTagHash)) } }
     }
+    /// What the last scan found (id and whether it already holds the https link).
+    private(set) var scannedTag: SpinTag.Contents?
     private(set) var lastError: String? {
         didSet { if let lastError { finishScan(.failure(NFCScanFailure(message: lastError))) } }
     }
@@ -64,9 +68,9 @@ class NFCManager: NSObject {
     /// (EXC_BAD_ACCESS in checkNFCTagRegistration). Now nothing async is
     /// stored: the read and the write are two continuations, and the check
     /// runs in `linkTag` itself while the tag stays connected.
-    @ObservationIgnored private var linkReadContinuation: CheckedContinuation<String, Error>?
+    @ObservationIgnored private var linkReadContinuation: CheckedContinuation<SpinTag.Contents, Error>?
     @ObservationIgnored private var linkWriteContinuation: CheckedContinuation<Void, Error>?
-    @ObservationIgnored private var linkTarget: (tag: NFCNDEFTag, session: NFCNDEFReaderSession, tagId: String)?
+    @ObservationIgnored private var linkTarget: (tag: NFCNDEFTag, session: NFCNDEFReaderSession, contents: SpinTag.Contents, tagId: String?)?
     private var isLinking = false
     
     // Computed property to check availability dynamically
@@ -270,30 +274,42 @@ class NFCManager: NSObject {
         }
     }
     
-    /// Reads a tag, passes its Spin Tag ID to `validate` (throw to refuse,
-    /// e.g. the tag is linked to another record), then writes the Sonex URL
-    /// for that ID, all while the tag is held once. Returns the tag ID.
-    /// `validate` runs right here on the main actor; it is never stored.
+    /// Reads a tag and passes what it holds to `resolve`, which checks it
+    /// (throw to refuse, e.g. linked to another record) and returns the tag id
+    /// to link: the tag's own id, or a new server-issued one for a blank tag
+    /// (SNX-85). The https link is then written, unless the tag already holds
+    /// it (pre-encoded tags may be locked). All while the tag is held once.
+    /// `resolve` runs right here on the main actor; it is never stored.
     @MainActor
-    func linkTag(validate: (String) async throws -> Void) async throws -> String {
+    func linkTag(resolve: (SpinTag.Contents) async throws -> String) async throws -> String {
         guard isAvailable else { throw NFCError.unavailable }
         guard !isScanning, !isLinking else { throw NFCScanFailure(message: "An NFC scan is already running.") }
 
-        let tagId = try await readTagForLink()
+        let contents = try await readTagForLink()
+        let tagId: String
         do {
-            try await validate(tagId)
+            tagId = try await resolve(contents)
         } catch {
             cancelLink(message: error.localizedDescription)
             throw error
         }
-        try await writeLinkedTag()
+        if contents.isCurrentFormat && contents.id == tagId {
+            linkTarget?.session.alertMessage = "Linked!"
+            linkTarget?.session.invalidate()
+            linkTarget = nil
+            isLinking = false
+            isScanning = false
+        } else {
+            linkTarget?.tagId = tagId
+            try await writeLinkedTag()
+        }
         return tagId
     }
 
     /// Step 1: open a session, wait for a writable tag, return its ID. The
     /// tag stays connected (and the sheet open) for step 2.
     @MainActor
-    private func readTagForLink() async throws -> String {
+    private func readTagForLink() async throws -> SpinTag.Contents {
         try await withCheckedThrowingContinuation { continuation in
             linkReadContinuation = continuation
             linkTarget = nil
@@ -311,8 +327,8 @@ class NFCManager: NSObject {
     @MainActor
     private func writeLinkedTag() async throws {
         // The sheet was closed (cancel / timeout) while the tag was being checked.
-        guard let target = linkTarget else { throw NFCError.scanCancelled }
-        guard let payload = NFCNDEFPayload.wellKnownTypeURIPayload(string: SpinTag.url(for: target.tagId)) else {
+        guard let target = linkTarget, let tagId = target.tagId else { throw NFCError.scanCancelled }
+        guard let payload = NFCNDEFPayload.wellKnownTypeURIPayload(string: SpinTag.url(for: tagId)) else {
             cancelLink(message: "Couldn't create the tag link")
             throw NFCError.invalidData
         }
@@ -388,13 +404,13 @@ class NFCManager: NSObject {
         print("📱 NFC writing session started...")
     }
     
-    private func generateTagHash(from message: NFCNDEFMessage) -> String {
-        SpinTag.tagId(from: message)
-    }
-
-    /// Blank (or unreadable) tag: a fresh ID to link and write.
-    private func generateFallbackTagHash() -> String {
-        SpinTag.newTagId()
+    /// Publishes a scan result. A blank or non-Sonex tag reads as
+    /// `SpinTag.blankId`; the caller gets a real id from the server.
+    private func deliverScan(_ contents: SpinTag.Contents) {
+        scannedTag = contents
+        isScanning = false
+        lastError = nil
+        scannedTagHash = contents.id ?? SpinTag.blankId
     }
     
     // MARK: - Writing Functions
@@ -599,15 +615,8 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
             print("    Payload length: \(record.payload.count) bytes")
         }
         
-        let tagHash = generateTagHash(from: message)
-        print("🔑 Generated tag hash: \(tagHash)")
-        
-        DispatchQueue.main.async {
-            self.scannedTagHash = tagHash
-            self.isScanning = false
-            self.lastError = nil
-            print("✅ Tag detection completed successfully")
-        }
+        let contents = SpinTag.contents(of: message)
+        DispatchQueue.main.async { self.deliverScan(contents) }
         
         session.alertMessage = "Tag detected successfully!"
         // Note: For didDetectNDEFs, session auto-invalidates if invalidateAfterFirstRead is true
@@ -666,12 +675,7 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
                         if let error = error {
                             print("❌ NDEF read error: \(error)")
                             // Generate hash from tag availability even if no NDEF data
-                            let tagHash = self.generateFallbackTagHash()
-                            DispatchQueue.main.async {
-                                self.scannedTagHash = tagHash
-                                self.isScanning = false
-                                self.lastError = nil
-                            }
+                            DispatchQueue.main.async { self.deliverScan(.blank) }
                             session.alertMessage = "Blank tag detected"
                             session.invalidate() // FIXED: Properly dismiss session
                             return
@@ -679,22 +683,13 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
                         
                         if let message = message {
                             print("📖 Successfully read NDEF message")
-                            let tagHash = self.generateTagHash(from: message)
-                            DispatchQueue.main.async {
-                                self.scannedTagHash = tagHash
-                                self.isScanning = false
-                                self.lastError = nil
-                            }
+                            let contents = SpinTag.contents(of: message)
+                            DispatchQueue.main.async { self.deliverScan(contents) }
                             session.alertMessage = "Tag read successfully!"
                             session.invalidate() // FIXED: Properly dismiss session
                         } else {
                             print("📝 Empty NDEF message")
-                            let tagHash = self.generateFallbackTagHash()
-                            DispatchQueue.main.async {
-                                self.scannedTagHash = tagHash
-                                self.isScanning = false
-                                self.lastError = nil
-                            }
+                            DispatchQueue.main.async { self.deliverScan(.blank) }
                             session.alertMessage = "Empty tag detected"
                             session.invalidate() // FIXED: Properly dismiss session
                         }
@@ -716,20 +711,25 @@ extension NFCManager: NFCNDEFReaderSessionDelegate {
                 session.invalidate(errorMessage: "Couldn't read the tag")
                 return self.failLink(error)
             }
-            guard status == .readWrite else {
-                let message = status == .readOnly ? "This tag is locked and can't be written."
-                                                  : "This tag type isn't supported."
+            guard status == .readWrite || status == .readOnly else {
+                let message = "This tag type isn't supported."
                 session.invalidate(errorMessage: message)
                 return self.failLink(NFCScanFailure(message: message))
             }
             tag.readNDEF { [weak self] message, _ in
                 guard let self, let pending = self.linkReadContinuation else { return }
-                // Blank or unreadable tags get a fresh ID; a Sonex tag keeps its own.
-                let tagId = message.map(SpinTag.tagId(from:)) ?? SpinTag.newTagId()
+                let contents = SpinTag.contents(of: message)
+                // A locked tag can only be linked if it already holds a Sonex
+                // https link (a supplier's pre-encoded, locked tag, SNX-86).
+                if status == .readOnly && !contents.isCurrentFormat {
+                    let text = "This tag is locked and can't be written."
+                    session.invalidate(errorMessage: text)
+                    return self.failLink(NFCScanFailure(message: text))
+                }
                 session.alertMessage = "Checking tag…"
-                self.linkTarget = (tag, session, tagId)
+                self.linkTarget = (tag, session, contents, nil)
                 self.linkReadContinuation = nil
-                pending.resume(returning: tagId)
+                pending.resume(returning: contents)
             }
         }
     }

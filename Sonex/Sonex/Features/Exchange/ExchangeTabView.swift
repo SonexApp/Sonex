@@ -37,6 +37,7 @@ final class ExchangeTabViewModel {
             if currentSonexUserId == nil {
                 currentSonexUserId = try await db.getCurrentSonexUserId()
             }
+            await db.sweepQuickSwaps() // SNX-83g: free lapsed holds first
             let exchanges = try await db.fetchActiveExchanges()
             activeExchanges = exchanges
             await hydrateCounterparties(for: exchanges)
@@ -89,6 +90,9 @@ struct ExchangeTabView: View {
     private let unread = UnreadExchanges.shared
     @State private var vm = ExchangeTabViewModel()
     @State private var showingQuickSwap = false
+    @State private var showingMyCode = false
+    @State private var linkedToken: String?
+    private let quickSwapLinks = QuickSwapLinks.shared
     @State private var navigationPath = NavigationPath()
 
     @Environment(TabRouter.self) private var router
@@ -128,11 +132,25 @@ struct ExchangeTabView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .navigationDestination(for: Exchange.self) { exchange in
-                ActiveExchangeView(
-                    exchange: exchange,
-                    currentUserId: vm.currentSonexUserId ?? ""
-                )
-                .hidesDock()
+                if exchange.isQuickSwap {
+                    QuickSwapDetailView(exchange: exchange, currentUserId: vm.currentSonexUserId ?? "")
+                        .hidesDock()
+                } else {
+                    ActiveExchangeView(
+                        exchange: exchange,
+                        currentUserId: vm.currentSonexUserId ?? ""
+                    )
+                    .hidesDock()
+                }
+            }
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showingMyCode = true } label: {
+                        Label("My Code", systemImage: "qrcode")
+                    }
+                    .foregroundStyle(Color.sonexMilk)
+                    .accessibilityLabel("Show my code")
+                }
             }
             // ── Data load task ────────────────────────────────────────────────
             // Kept separate from the Realtime subscription so that a SwiftUI
@@ -164,9 +182,19 @@ struct ExchangeTabView: View {
             .onReceive(NotificationCenter.default.publisher(for: .pushNavigation)) { _ in
                 Task { await vm.loadActiveExchanges() }
             }
-            .sheet(isPresented: $showingQuickSwap) {
-                // §5.6 — placeholder until QuickSwapSheet is built
-                QuickSwapPlaceholderSheet()
+            .sheet(isPresented: $showingQuickSwap, onDismiss: {
+                linkedToken = nil
+                Task { await vm.loadActiveExchanges() }
+            }) {
+                QuickSwapCartView(linkedToken: linkedToken)
+            }
+            .sheet(isPresented: $showingMyCode) { MyCodeView() }
+            // A /u/<token> link opened Sonex: start a Quick Swap to that buyer.
+            .task(id: quickSwapLinks.pendingToken) {
+                guard let token = quickSwapLinks.pendingToken else { return }
+                quickSwapLinks.pendingToken = nil
+                linkedToken = token
+                showingQuickSwap = true
             }
         }
     }
@@ -344,7 +372,10 @@ private struct ActiveExchangeRow: View {
     }
 
     private var subtitleText: String {
-        "@\(counterparty?.username ?? "…")"
+        let handle = "@\(counterparty?.username ?? "…")"
+        guard exchange.isQuickSwap else { return handle }
+        let total = QuickSwapCart.format(cents: QuickSwapCart.cents(exchange.offerAmt ?? 0))
+        return "\(handle) · Quick Swap · \(total)"
     }
 
     /// True when it is the current user's turn to act (i.e. the other party moved last).
@@ -392,33 +423,6 @@ struct ExchangeStatusPill: View {
         case .completed: return Color.sonexMilk
         case .rejected, .cancelled: return Color.sonexError
         default:         return Color.sonexMilk.opacity(0.7)
-        }
-    }
-}
-
-// MARK: - QuickSwap placeholder
-// §5.6 will replace this.
-
-private struct QuickSwapPlaceholderSheet: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        ZStack {
-            SonexBackdrop()
-            VStack(spacing: 16) {
-                Image(systemName: "arrow.triangle.swap")
-                    .font(.system(size: 40))
-                    .foregroundStyle(Color.sonexAccent)
-                Text("Quick Swap")
-                    .font(.title2.bold())
-                    .foregroundStyle(Color.sonexMilk)
-                Text("§5.6 — coming next")
-                    .font(.caption)
-                    .foregroundStyle(Color.sonexMilk.opacity(0.4))
-                Button("Dismiss") { dismiss() }
-                    .foregroundStyle(Color.sonexAccent)
-                    .padding(.top, 8)
-            }
         }
     }
 }

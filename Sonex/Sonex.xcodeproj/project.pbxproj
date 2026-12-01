@@ -340,7 +340,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Sonex;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
 				INFOPLIST_KEY_NFCReaderUsageDescription = "This app uses NFC to read and write Sonex Spin Tags for your vinyl collection.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "This app uses the camera to scan album covers and extract text for automatic album identification.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Sonex uses the camera to photograph album covers and to scan Sonex profile codes for Quick Swap.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "This app may access your photo library to process album cover image for text recognition.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -381,7 +381,7 @@
 				INFOPLIST_KEY_CFBundleDisplayName = Sonex;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.social-networking";
 				INFOPLIST_KEY_NFCReaderUsageDescription = "This app uses NFC to read and write Sonex Spin Tags for your vinyl collection.";
-				INFOPLIST_KEY_NSCameraUsageDescription = "This app uses the camera to scan album covers and extract text for automatic album identification.";
+				INFOPLIST_KEY_NSCameraUsageDescription = "Sonex uses the camera to photograph album covers and to scan Sonex profile codes for Quick Swap.";
 				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "This app may access your photo library to process album cover image for text recognition.";
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;

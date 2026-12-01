@@ -224,31 +224,25 @@ struct ScanTabView: View {
     private func handleScannedTag(_ tagHash: String) {
         isCheckingTag = true
         errorMessage = nil
-        
+        let contents = nfcManager.scannedTag ?? .blank
+
         Task {
             do {
-                // Check if tag is already registered
-                let existingVinyl = try await dbManager.checkNFCTagRegistration(tagHash: tagHash)
-                
-                await MainActor.run {
-                    if let vinyl = existingVinyl {
-                        // Tag is already registered - show error message
-                        errorMessage = "This tag is already registered to \"\(vinyl.title)\" by \(vinyl.artist). Registered tags can only be read through background NFC detection."
-                        nfcManager.stopScanning()
-                    } else {
-                        // Start registration flow for blank tag
-                        registrationData.nfcTagHash = tagHash
-                        showingRegistrationFlow = true
-                        nfcManager.stopScanning()
-                    }
-                    isCheckingTag = false
+                // A tag linked to a record is refused here; a blank tag gets a
+                // new id from the server (SNX-85).
+                if let id = contents.id, let vinyl = try await dbManager.checkNFCTagRegistration(tagHash: id) {
+                    errorMessage = "This tag is already registered to \"\(vinyl.title)\" by \(vinyl.artist). Tap it with the app closed to open the record."
+                } else {
+                    let tagId = try await dbManager.spinTagIdToLink(for: contents, vinylId: nil)
+                    registrationData.nfcTagHash = tagId
+                    registrationData.tagAlreadyEncoded = contents.isCurrentFormat && contents.id == tagId
+                    showingRegistrationFlow = true
                 }
             } catch {
-                await MainActor.run {
-                    errorMessage = "Failed to check tag registration: \(error.localizedDescription)"
-                    isCheckingTag = false
-                }
+                errorMessage = "Couldn't check the tag: \(error.localizedDescription)"
             }
+            nfcManager.stopScanning()
+            isCheckingTag = false
         }
     }
 }

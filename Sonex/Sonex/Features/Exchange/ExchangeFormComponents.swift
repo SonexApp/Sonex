@@ -159,7 +159,7 @@ struct CashAmountField: View {
                     .font(.caption)
                     .foregroundStyle(Color.sonexError.opacity(0.8))
             } else if minimum > 0, let entered = ExchangeLimits.parseCash(text), entered < minimum {
-                Text("Cash offers start at $\(Int(minimum)).")
+                Text("Minimum $\(Int(minimum)).")
                     .font(.caption)
                     .foregroundStyle(Color.sonexError.opacity(0.8))
             } else if let listed = askingPrice, listed > 0, let entered = ExchangeLimits.parseCash(text) {

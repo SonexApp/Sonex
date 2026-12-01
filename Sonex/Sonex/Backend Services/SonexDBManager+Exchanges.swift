@@ -17,13 +17,13 @@ extension SonexDBManager {
     /// Shared preflight for every exchange call: signed in and online.
     /// The acting user is resolved server-side from `auth.uid()`; the client
     /// never sends its own user id to an exchange function (SNX-13 / RSK-02).
-    private func requireExchangeSession() throws {
+    func requireExchangeSession() throws {
         guard userID != nil else { throw SonexDBError.notAuthenticated }
         guard isOnline else { throw SonexDBError.noNetworkConnection }
     }
 
     /// Calls an exchange RPC that returns the updated `exchanges` row.
-    private func exchangeRPC(_ name: String, params: some Encodable & Sendable) async throws -> Exchange {
+    func exchangeRPC(_ name: String, params: some Encodable & Sendable) async throws -> Exchange {
         try requireExchangeSession()
         return try await supabase.rpc(name, params: params).execute().value
     }

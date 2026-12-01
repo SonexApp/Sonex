@@ -12,6 +12,9 @@ import SonexShared
 class VinylRegistrationData {
     // NFC Data
     var nfcTagHash: String?
+    /// The tag already holds the https link for `nfcTagHash` (pre-encoded,
+    /// SNX-85), so the confirmation step links it without writing.
+    var tagAlreadyEncoded = false
     
     // Owned vs Wishlist
     var isWishlist: Bool = false
@@ -102,6 +105,7 @@ class VinylRegistrationData {
     }
     func reset() {
         nfcTagHash = nil
+        tagAlreadyEncoded = false
         isWishlist = false
         title = ""
         artist = ""

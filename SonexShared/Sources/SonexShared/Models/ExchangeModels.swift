@@ -26,6 +26,17 @@ public struct Exchange: Codable, Identifiable, Hashable {
     public let completedAt: String?
     public let updatedAt: String?
     public let updatedBy: String?
+    /// `offer` (one record each side, D-24) or `quick_swap` (SNX-83 seller cart).
+    public let kind: Kind
+    /// Quick Swap only: when an unconfirmed (15 min) or confirmed (1 h) hold lapses.
+    public let expiresAt: String?
+
+    public enum Kind: String, Codable, Sendable, Hashable {
+        case offer
+        case quickSwap = "quick_swap"
+    }
+
+    public var isQuickSwap: Bool { kind == .quickSwap }
 
     public enum CodingKeys: String, CodingKey {
         case id
@@ -39,6 +50,26 @@ public struct Exchange: Codable, Identifiable, Hashable {
         case completedAt = "completed_at"
         case updatedAt   = "updated_at"
         case updatedBy   = "updated_by"
+        case kind
+        case expiresAt   = "expires_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id          = try c.decode(String.self, forKey: .id)
+        sellerId    = try c.decodeIfPresent(String.self, forKey: .sellerId)
+        buyerId     = try c.decodeIfPresent(String.self, forKey: .buyerId)
+        sellingId   = try c.decodeIfPresent(String.self, forKey: .sellingId)
+        buyingId    = try c.decodeIfPresent(String.self, forKey: .buyingId)
+        status      = try c.decode(ExchangeStatus.self, forKey: .status)
+        offerAmt    = try c.decodeIfPresent(Double.self, forKey: .offerAmt)
+        lastActorId = try c.decodeIfPresent(String.self, forKey: .lastActorId)
+        completedAt = try c.decodeIfPresent(String.self, forKey: .completedAt)
+        updatedAt   = try c.decodeIfPresent(String.self, forKey: .updatedAt)
+        updatedBy   = try c.decodeIfPresent(String.self, forKey: .updatedBy)
+        // Older cached rows have no kind: they're offers.
+        kind        = try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .offer
+        expiresAt   = try c.decodeIfPresent(String.self, forKey: .expiresAt)
     }
 
     public init(
@@ -52,7 +83,9 @@ public struct Exchange: Codable, Identifiable, Hashable {
         lastActorId: String? = nil,
         completedAt: String? = nil,
         updatedAt: String? = nil,
-        updatedBy: String? = nil
+        updatedBy: String? = nil,
+        kind: Kind = .offer,
+        expiresAt: String? = nil
     ) {
         self.id = id
         self.sellerId = sellerId
@@ -65,6 +98,8 @@ public struct Exchange: Codable, Identifiable, Hashable {
         self.completedAt = completedAt
         self.updatedAt = updatedAt
         self.updatedBy = updatedBy
+        self.kind = kind
+        self.expiresAt = expiresAt
     }
 }
 
@@ -132,7 +167,9 @@ public enum ExchangeAction: String, Codable, Sendable {
 /// server checks in `validate_exchange_terms` and `messages_body_length`.
 public enum ExchangeLimits {
     public static let maxCash: Double = 100_000
-    /// Smallest cash-only offer (D-24 / Q-56). A sweetener on top of a record can be less.
+    /// Smallest cash part of any exchange (D-24 / Q-56, revised Nov 24 by PM-01):
+    /// a cash sale **and** a sweetener on a swap are each at least $2. A plain
+    /// record-for-record swap has no cash.
     public static let minCashOnly: Double = 2
     public static let maxMessageLength = 2000
 
@@ -163,13 +200,25 @@ public struct ExchangeTerms: Equatable, Sendable {
     }
 
     /// Mirrors `validate_exchange_terms`: the buyer puts up a record, cash, or
-    /// both, and a cash-only offer is at least `ExchangeLimits.minCashOnly`.
+    /// both, and any cash part (cash sale or sweetener) is 0 or at least
+    /// `ExchangeLimits.minCashOnly` (SNX-90).
     public var isValid: Bool {
         let cash = offerAmt ?? 0
         return !sellingId.isEmpty
             && sellingId != buyingId
             && cash >= 0
-            && (buyingId != nil ? true : cash >= ExchangeLimits.minCashOnly)
+            && cash <= ExchangeLimits.maxCash
+            && (cash == 0 || cash >= ExchangeLimits.minCashOnly)
+            && (buyingId != nil || cash >= ExchangeLimits.minCashOnly)
+    }
+
+    /// Inline hint for the offer / counter forms (nil when the cash part is fine).
+    public var cashHint: String? {
+        let cash = offerAmt ?? 0
+        if cash > 0 && cash < ExchangeLimits.minCashOnly {
+            return buyingId == nil ? "Cash offers start at $2" : "A sweetener is at least $2"
+        }
+        return nil
     }
 
     /// The D-24 kind these terms make.

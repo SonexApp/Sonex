@@ -73,6 +73,7 @@ private final class CounterOfferViewModel {
                 ? "Choose the record you're offering."
                 : "Enter a valid cash amount, or leave it empty."
         }
+        if let cashHint = terms.cashHint { return cashHint }
         if !terms.isValid {
             return terms.buyingId == nil
                 ? "A cash-only offer must be at least $\(Int(ExchangeLimits.minCashOnly))."
@@ -119,7 +120,8 @@ struct CounterOfferSheet: View {
                         // Cash first, then records (owner, Nov 20).
                         CashAmountField(
                             text: $vm.cashText,
-                            label: vm.isSeller ? "Cash you're asking for (optional)" : "Cash you're adding (optional)"
+                            label: vm.isSeller ? "Cash you're asking for (optional, minimum $2)" : "Cash you're adding (optional, minimum $2)",
+                            minimum: ExchangeLimits.minCashOnly
                         )
                         recordSection
                         if vm.isSeller && vm.hasTheirRecord { theirRecordToggle }

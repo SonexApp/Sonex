@@ -56,6 +56,11 @@ struct ConfirmationView: View {
     private func confirmationContent(for vinyl: VinylEntry) -> some View {
         ScrollView {
             VStack(spacing: 24) {
+                if registrationData.isWishlist {
+                    Label("Added to your Wishlist", systemImage: "heart.fill")
+                        .font(.headline)
+                        .foregroundStyle(Color.sonexAccent)
+                }
                 albumArtworkSection(for: vinyl)
                 albumInfoSection(for: vinyl)
                 detailsSection(for: vinyl)
@@ -164,7 +169,8 @@ struct ConfirmationView: View {
             
             VStack(spacing: 0) {
                 settingsRow(title: "STORED IN", value: crateName, action: {})
-                
+
+                if !registrationData.isWishlist {
                 HStack {
                     VStack(alignment: .leading, spacing: 2) {
                         Text("LISTING")
@@ -192,6 +198,7 @@ struct ConfirmationView: View {
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
                 .background(Color.sonexMilk.opacity(0.1))
+                }
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
         }
@@ -278,7 +285,7 @@ struct ConfirmationView: View {
                         .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
                         .scaleEffect(0.8)
                 } else {
-                    Text(hasTagHash ? "Confirm" : "Close")
+                    Text(hasTagHash && !registrationData.tagAlreadyEncoded ? "Write Spin Tag" : "Done")
                         .fontWeight(.semibold)
                 }
             }
@@ -347,92 +354,49 @@ struct ConfirmationView: View {
     private func loadRegisteredVinyl() async {
         isLoading = true
         errorMessage = nil
-        
+        // BUG-48: the destination is known from the flow, never assumed.
+        crateName = registrationData.isWishlist ? "Wishlist" : "Unsorted"
+
+        // The record PricingView just saved. Wishlist adds and records added
+        // without a tag have nothing to look up or write.
+        if let vinyl = registrationData.registeredVinyl {
+            hasTagHash = !registrationData.isWishlist && vinyl.nfcTagHash != nil
+            isLoading = false
+            return
+        }
+
         do {
             guard let tagHash = registrationData.nfcTagHash else {
                 throw NSError(domain: "ConfirmationView", code: 1, userInfo: [NSLocalizedDescriptionKey: "No NFC tag hash found"])
             }
-            
-            // Fetch the registered vinyl from the database
             let vinyl = try await dbManager.checkNFCTagRegistration(tagHash: tagHash)
-            
-            await MainActor.run {
-                if let vinyl = vinyl {
-                    // Tag is already registered to an album
-                    registrationData.registeredVinyl = vinyl
-                    hasTagHash = true
-                    
-                    // Fetch the crate name for this vinyl
-                    Task {
-                        await loadCrateName(for: vinyl)
-                    }
-                } else {
-                    // Tag is available (no album associated with this tag hash)
-                    registrationData.registeredVinyl = nil
-                    hasTagHash = false
-                    crateName = "Unsorted"
-                }
-                isLoading = false
-            }
+            registrationData.registeredVinyl = vinyl
+            hasTagHash = vinyl != nil
         } catch {
-            await MainActor.run {
-                errorMessage = error.localizedDescription
-                hasTagHash = false
-                isLoading = false
-                crateName = "Unsorted"
-            }
+            errorMessage = error.localizedDescription
+            hasTagHash = false
         }
+        isLoading = false
     }
-    
-    private func loadCrateName(for vinyl: VinylEntry) async {
-        do {
-            // Use a more targeted approach if available, otherwise fall back to checking all crates
-            if let crateName = try await fetchCrateNameDirectly(for: vinyl.id) {
-                await MainActor.run {
-                    self.crateName = crateName
-                }
-            } else {
-                await MainActor.run {
-                    self.crateName = "Unsorted"
-                }
-            }
-        } catch {
-            print("Failed to load crate name: \(error)")
-            await MainActor.run {
-                crateName = "Unsorted"
-            }
-        }
-    }
-    
-    private func fetchCrateNameDirectly(for vinylId: String) async throws -> String? {
-        // First try a direct database query approach if available
-        // This would be more efficient than loading all crates
-        
-        // As a fallback, use the existing approach to check all crates
-        let allCrates = try await dbManager.fetchCratesWithCounts(forceRefresh: false)
-        
-        for crate in allCrates {
-            let vinylsInCrate = try await dbManager.fetchVinylEntries(inCrate: crate.id)
-            if vinylsInCrate.contains(where: { $0.id == vinylId }) {
-                return crate.name
-            }
-        }
-        
-        return nil
-    }
-    
+
     private func confirmRegistration() {
-        // If there's no tag hash associated with the album, just dismiss the view
+        // Nothing to write (wishlist, or no tag): finish the flow.
         if !hasTagHash {
-            dismiss()
+            if let vinyl = registrationData.registeredVinyl { onComplete(vinyl) } else { dismiss() }
             return
         }
         
         guard let vinyl = registrationData.registeredVinyl,
               let tagHash = vinyl.nfcTagHash else { return }
         
+        // A pre-encoded tag already holds its link (it may be locked).
+        if registrationData.tagAlreadyEncoded {
+            onComplete(vinyl)
+            return
+        }
+
         isConfirming = true
-        
+
         Task {
             do {
                 // Write the Sonex URL to the NFC tag
