@@ -43,7 +43,7 @@ struct ScanTabView: View {
                     if !recent.isEmpty { recentlyAdded }
                 }
                 .padding(.horizontal, 20)
-                .padding(.top, 12)
+                .padding(.top, 4)
                 .padding(.bottom, 16)
             }
             .scrollBounceBehavior(.basedOnSize)
@@ -68,16 +68,11 @@ struct ScanTabView: View {
 
     // MARK: Header
 
+    /// The "Tap" title is the navigation bar's large title (34 pt bold).
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("Tap")
-                .font(.system(size: 34, weight: .bold))
-                .foregroundStyle(Color.sonexMilk)
-                .accessibilityAddTraits(.isHeader)
-            Text("Build your collection, one record at a time.")
-                .font(.subheadline)
-                .foregroundStyle(Color.sonexMilk.opacity(0.7))
-        }
+        Text("Build your collection, one record at a time.")
+            .font(.subheadline)
+            .foregroundStyle(Color.sonexMilk.opacity(0.7))
     }
 
     // MARK: Recently added (VIS-17c)
@@ -158,7 +153,7 @@ struct ScanTabView: View {
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
-        .padding(.bottom, 96) // clears the dock
+        .padding(.bottom, 90) // clears the dock (same clearance as the other tabs)
     }
 
     // MARK: Data

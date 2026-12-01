@@ -18,7 +18,10 @@ struct TabContentRouter: View {
                 .navigationStackWrapper(title: "My Crates")
                 .tabVisible(router.selectedTab == .collection)
 
+            // In a navigation stack like the other tabs, so the "Tap" title
+            // sits below the status bar (RootView ignores the safe area).
             ScanTabView()
+                .navigationStackWrapper(title: "Tap")
                 .tabVisible(router.selectedTab == .scan)
 
             DiscoverTabView()
