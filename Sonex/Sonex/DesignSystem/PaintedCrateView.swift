@@ -5,8 +5,8 @@
 //  VIS-16 (owner, Nov 24, style C): the Crates tab shows real stacked record
 //  crates, not cards. Painted Wine slats with darker gaps and corner posts, a
 //  faint worn-paint texture, a thin bare-wood rim, a dark handle cut-out, and
-//  the crate name stenciled in cream with the record count under it. The
-//  first few sleeves peek out over the rim.
+//  the crate name stenciled in cream with the record count under it.
+//  VIS-22: up to 4 full-width covers stand in it as a slightly skewed stack.
 //
 //  The stencil look uses the system font (heavy, compressed, wide tracking):
 //  no stencil font is bundled yet, and web fonts aren't allowed. Cream
@@ -19,7 +19,7 @@ import SonexShared
 struct PaintedCrateView: View {
     let name: String
     let recordCount: Int
-    /// Up to 4 cover URLs for the sleeves peeking over the rim.
+    /// Up to 4 cover URLs, front cover first.
     var coverURLs: [String] = []
 
     private static let wine = Color(red: 0x5C / 255, green: 0x0A / 255, blue: 0x05 / 255)
@@ -27,38 +27,58 @@ struct PaintedCrateView: View {
     private static let gap = Color(red: 0x22 / 255, green: 0x04 / 255, blue: 0x02 / 255)
     private static let bareWood = Color(red: 0x9A / 255, green: 0x6A / 255, blue: 0x42 / 255)
 
+    // VIS-22 (owner, Dec 1): the covers are the full width of the crate and
+    // stand in it as a slightly skewed stack, so the front cover and the tops
+    // of the next few show above the rim, like flipping through a real crate.
+    // Every size is a fraction of the crate's width so it scales with the grid.
+    private static let maxCovers = 4
+    private static let topPad: CGFloat = 0.05      // room for the tilted back cover
+    private static let step: CGFloat = 0.09        // how much each cover behind peeks up
+    private static let frontPeek: CGFloat = 0.40   // front cover showing above the rim
+    private static let bodyHeight: CGFloat = 0.56  // the crate itself
+    /// Height ÷ width of the whole view.
+    static let heightRatio = topPad + CGFloat(maxCovers - 1) * step + frontPeek + bodyHeight
+
+    /// Small fixed tilts and side shifts (front first), so the stack looks hand-filed but never jumps.
+    private static let tilts: [Double] = [0, -3.5, 2.8, -1.8]
+    private static let shifts: [CGFloat] = [0, -0.035, 0.04, -0.02]
+
+    private var coverCount: Int {
+        min(coverURLs.isEmpty ? recordCount : coverURLs.count, Self.maxCovers)
+    }
+
     var body: some View {
-        VStack(spacing: 0) {
-            sleeves
-                .frame(height: 34)
-                .padding(.horizontal, 14)
-                .zIndex(0)
-            crateBody
-                .frame(height: 96)
-                .zIndex(1)
+        GeometryReader { geo in
+            let w = geo.size.width
+            let coverWidth = w * 0.86
+            let frontTop = w * (Self.topPad + CGFloat(Self.maxCovers - 1) * Self.step)
+            let rim = frontTop + w * Self.frontPeek
+            ZStack(alignment: .top) {
+                // Back to front, so the front cover is drawn last.
+                ForEach(Array((0..<coverCount).reversed()), id: \.self) { i in
+                    sleeve(at: i)
+                        .frame(width: coverWidth, height: coverWidth)
+                        .shadow(color: .black.opacity(0.55), radius: 4, y: 2)
+                        .rotationEffect(.degrees(Self.tilts[i]), anchor: .bottom)
+                        .offset(x: w * Self.shifts[i], y: frontTop - w * Self.step * CGFloat(i))
+                }
+                if coverCount == 0 {
+                    Text("Empty")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.35))
+                        .offset(y: rim - 22)
+                }
+                crateBody
+                    .frame(width: w, height: w * Self.bodyHeight)
+                    .offset(y: rim)
+            }
+            // The covers end above the crate's bottom edge, so the crate hides them.
+            .frame(width: w, height: w * Self.heightRatio, alignment: .top)
         }
+        .aspectRatio(1 / Self.heightRatio, contentMode: .fit)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(name), \(recordCount) record\(recordCount == 1 ? "" : "s")")
         .accessibilityAddTraits(.isButton)
-    }
-
-    // MARK: Sleeves over the rim
-
-    private var sleeves: some View {
-        GeometryReader { geo in
-            let count = max(min(coverURLs.isEmpty ? min(recordCount, 4) : coverURLs.count, 4), 0)
-            let width = geo.size.width / 4.4
-            HStack(alignment: .bottom, spacing: -width * 0.25) {
-                ForEach(0..<count, id: \.self) { i in
-                    sleeve(at: i)
-                        .frame(width: width, height: width)
-                        .rotationEffect(.degrees(Double((i * 7) % 9) - 4))
-                        .offset(y: CGFloat((i * 5) % 7))
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-            .offset(y: width * 0.55)
-        }
     }
 
     @ViewBuilder
@@ -69,11 +89,10 @@ struct PaintedCrateView: View {
             }
             .scaledToFill()
             .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
-            .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
         } else {
+            // Covers still loading (or offline without a cache): plain sleeves.
             RoundedRectangle(cornerRadius: CoverStyle.cornerRadius)
                 .fill([Color.sonexOlive, .sonexSpicy, .sonexMilk.opacity(0.8), .sonexNeon.opacity(0.7)][index % 4])
-                .shadow(color: .black.opacity(0.5), radius: 2, y: 1)
         }
     }
 
