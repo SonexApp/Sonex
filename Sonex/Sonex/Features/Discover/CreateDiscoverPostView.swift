@@ -431,7 +431,7 @@ struct CreateDiscoverPostView: View {
         card("Where") {
             Picker("Location", selection: $useCustomLocation) {
                 Text("Where I am").tag(false)
-                Text("Somewhere else").tag(true)
+                Text(selectedType == .collectionSale ? "Another address" : "Somewhere else").tag(true)
             }
             .pickerStyle(.segmented)
 
@@ -440,6 +440,13 @@ struct CreateDiscoverPostView: View {
                       systemImage: "exclamationmark.shield.fill")
                     .font(.caption)
                     .foregroundStyle(Color.sonexWarning)
+            } else if selectedType == .collectionSale {
+                // Usually from home: the exact address stays private until the
+                // sale starts; before then others see a pin rounded to ~110 m (SNX-27).
+                Label("Where's the sale? Usually your home. People only see the exact address once the sale starts; until then the pin is approximate.",
+                      systemImage: "lock.shield")
+                    .font(.caption)
+                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
             }
 
             if useCustomLocation {
@@ -473,8 +480,8 @@ struct CreateDiscoverPostView: View {
         }
     }
 
-    /// Crate drops, scouting and collection sales: always where you are, and
-    /// others only see an approximate pin (SNX-27).
+    /// Crate drops and scouting: always where you are, and others only see an
+    /// approximate pin (SNX-27). Collection sales pick a place (VIS-21 round).
     private var privateLocationNote: some View {
         Label("Posted where you are now. Others see an approximate pin, never your exact spot.",
               systemImage: "lock.shield")
@@ -761,7 +768,7 @@ private extension DiscoverPostType {
         case .crateDrop: "Your For Sale records, near you for a few hours"
         case .djSet: "Tell people where you're spinning"
         case .recordSwap: "Host a meetup to trade records"
-        case .collectionSale: "Selling off a big part of your collection"
+        case .collectionSale: "Sell off part of your collection, from home"
         case .scouting: "Hunting for an album on your wishlist"
         case .event: "Listening party, release or pop-up"
         case .recordStore, .listeningSpace, .dancingBar: description

@@ -54,7 +54,8 @@ struct ProfileTabView: View {
                         ProgressView().tint(Color.sonexMilk)
                     }
                 }
-                .overlay(alignment: .bottomTrailing) {
+                // Lower left: the lower right holds the Signature badge (VIS-21).
+                .overlay(alignment: .bottomLeading) {
                     Image(systemName: "camera.fill")
                         .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(Color.sonexEspresso)
@@ -112,7 +113,9 @@ struct ProfileTabView: View {
                         Text(userProfile.displayName ?? userProfile.username)
                             .font(.headline)
                             .foregroundStyle(Color.sonexMilk)
-                        
+
+                        if userProfile.isSignature { SignaturePill() }
+
                         Text("@\(userProfile.username)")
                             .font(.subheadline)
                             .foregroundStyle(Color.sonexMilk.opacity(0.8))

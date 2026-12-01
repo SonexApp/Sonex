@@ -59,7 +59,9 @@ struct UserDetailsView: View {
                             Text(userProfile.displayName ?? userProfile.username)
                                 .font(.headline)
                                 .foregroundStyle(Color.sonexMilk)
-                            
+
+                            if userProfile.isSignature { SignaturePill() }
+
                             Text("@\(userProfile.username)")
                                 .font(.subheadline)
                                 .foregroundStyle(Color.sonexMilk.opacity(0.8))

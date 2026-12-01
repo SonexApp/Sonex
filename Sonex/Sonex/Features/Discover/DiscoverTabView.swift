@@ -62,9 +62,9 @@ extension DiscoverPostType {
     /// Returns whether this type supports custom location (different from user location)
     var supportsCustomLocation: Bool {
         switch self {
-        case .recordSwap, .djSet, .event:
+        case .recordSwap, .collectionSale, .djSet, .event:
             return true
-        case .crateDrop, .collectionSale, .scouting, .recordStore, .listeningSpace, .dancingBar:
+        case .crateDrop, .scouting, .recordStore, .listeningSpace, .dancingBar:
             return false
         }
     }

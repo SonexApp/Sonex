@@ -4,6 +4,7 @@
 //
 //  One avatar everywhere (SNX-71): the user's profile photo in a circle,
 //  or their color + initials when they haven't set one (or it can't load).
+//  Signature members get a vinyl badge (VIS-21).
 //
 
 import SwiftUI
@@ -40,5 +41,12 @@ struct AvatarView: View {
         .frame(width: size, height: size)
         .clipShape(Circle())
         .accessibilityHidden(true)
+        // VIS-21: Signature members get a vinyl badge on the lower right.
+        .overlay(alignment: .bottomTrailing) {
+            if user?.isSignature == true {
+                SignatureBadge(size: max(14, size * 0.36))
+                    .offset(x: size * 0.04, y: size * 0.04)
+            }
+        }
     }
 }
