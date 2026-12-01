@@ -2,7 +2,7 @@
 //  SettingsViews.swift
 //  Sonex
 //
-//  Settings: legal links and support (REQ-26 / REQ-27), blocked users
+//  Settings: the sign-in email (read-only), legal links and support (REQ-26 / REQ-27), blocked users
 //  (SNX-29), sign out, and account deletion (SNX-31).
 //
 
@@ -20,6 +20,9 @@ struct SettingsMenuView: View {
                 SonexBackdrop()
                 ScrollView {
                     VStack(spacing: 12) {
+                        if let email = SonexDBManager.shared.userEmail {
+                            accountEmail(email)
+                        }
                         SettingsRow(icon: "doc.text.fill", title: "Terms of Service", tint: .sonexAccent, external: true) {
                             openURL(SonexLinks.termsURL)
                         }
@@ -53,6 +56,43 @@ struct SettingsMenuView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
         }
+    }
+
+    /// The sign-in email, read-only (owner, Dec 1: moved here from the profile,
+    /// where other people could see it over your shoulder). It can't be changed
+    /// in the app.
+    private func accountEmail(_ email: String) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("SIGNED IN AS")
+                .font(.caption.weight(.bold))
+                .tracking(1.1)
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
+            HStack(spacing: 10) {
+                Image(systemName: "envelope")
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                    .frame(width: 24)
+                Text(email)
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Color.sonexMilk)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .textSelection(.enabled)
+                Spacer()
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.4))
+            }
+            Text("Your sign-in email can't be changed.")
+                .font(.caption)
+                .foregroundStyle(Color.sonexMilk.opacity(0.5))
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color.sonexSurface.opacity(0.5), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(Color.sonexMilk.opacity(0.08)))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Signed in as \(email). Can't be changed.")
+        .padding(.bottom, 8)
     }
 }
 

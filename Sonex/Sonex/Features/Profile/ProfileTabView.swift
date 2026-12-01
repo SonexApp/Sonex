@@ -118,12 +118,9 @@ struct ProfileTabView: View {
                             .font(.subheadline)
                             .foregroundStyle(Color.sonexMilk.opacity(0.8))
                         
-                        if let userEmail = dbManager.userEmail {
-                            Text(userEmail)
-                                .font(.caption)
-                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
-                        }
-                        
+                        // The sign-in email is private: it's shown only in
+                        // Settings, never on the profile (owner, Dec 1).
+
                         // Bio section
                         if let bio = userProfile.bio, !bio.isEmpty {
                             Text(bio)
@@ -162,15 +159,9 @@ struct ProfileTabView: View {
                         }
                     } else {
                         // User is authenticated but has no profile
-                        if let userEmail = dbManager.userEmail {
-                            Text(userEmail)
-                                .font(.headline)
-                                .foregroundStyle(Color.sonexMilk)
-                        } else {
-                            Text("Profile")
-                                .font(.headline)
-                                .foregroundStyle(Color.sonexMilk)
-                        }
+                        Text("Profile")
+                            .font(.headline)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         if let userID = dbManager.userID {
                             Text("User ID: \(userID.prefix(8))...")
