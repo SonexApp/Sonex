@@ -24,7 +24,8 @@ import Combine
 import SonexShared
 
 struct DiscoverPostDetailView: View {
-    let post: DiscoverPost
+    /// Reloaded after the author edits it.
+    @State private var post: DiscoverPost
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let dbManager = SonexDBManager.shared
@@ -50,6 +51,11 @@ struct DiscoverPostDetailView: View {
     @State private var isDeleting = false
     @State private var actionError: String?
     @State private var now = Date()
+    @State private var showingEdit = false
+
+    init(post: DiscoverPost) {
+        _post = State(initialValue: post)
+    }
 
     private var tint: Color { post.type.color }
 
@@ -105,6 +111,9 @@ struct DiscoverPostDetailView: View {
                     ToolbarItem(placement: .topBarLeading) {
                         Menu {
                             if isAuthor {
+                                Button { showingEdit = true } label: {
+                                    Label("Edit Post", systemImage: "pencil")
+                                }
                                 Button(role: .destructive) { showingDeleteConfirm = true } label: {
                                     Label("Delete Post", systemImage: "trash")
                                 }
@@ -140,6 +149,13 @@ struct DiscoverPostDetailView: View {
             if let linkedCrate { PublicCrateView(crate: linkedCrate) }
         }
         .sheet(item: $detailsRecord) { AlbumDetailsView(vinyl: $0) }
+        // Your own post: edit its title and description here (owner, Dec 1).
+        .sheet(isPresented: $showingEdit) {
+            EditDiscoverPostView(post: post) {
+                showingEdit = false
+                Task { await reloadPost() }
+            }
+        }
         .confirmationDialog("Delete this post?", isPresented: $showingDeleteConfirm, titleVisibility: .visible) {
             Button("Delete Post", role: .destructive) { Task { await deletePost() } }
             Button("Cancel", role: .cancel) {}
@@ -317,10 +333,13 @@ struct DiscoverPostDetailView: View {
 
     @ViewBuilder
     private var actionBar: some View {
-        let hasActions = post.type.supportsRSVP || linkedCrate != nil || canOpenInMaps || post.websiteURL != nil
+        let hasActions = isAuthor || post.type.supportsRSVP || linkedCrate != nil || canOpenInMaps || post.websiteURL != nil
         if hasActions {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
+                    if isAuthor {
+                        actionPill("Edit Details", icon: "pencil", primary: false) { showingEdit = true }
+                    }
                     if post.type.supportsRSVP && status.map({ if case .ended = $0 { false } else { true } }) ?? true {
                         actionPill(userRSVP?.status.displayName ?? "RSVP",
                                    icon: userRSVP?.status.icon ?? "hand.raised.fill",
@@ -661,6 +680,15 @@ struct DiscoverPostDetailView: View {
             goingCount = rsvps.filter { $0.status == .going }.count
             interestedCount = rsvps.filter { $0.status == .interested }.count
         }
+    }
+
+    /// Re-reads the post after an edit (through RLS, with the private location
+    /// the server shares with this viewer).
+    private func reloadPost() async {
+        let rows: [DiscoverPost]? = try? await dbManager.supabase
+            .from("discover_posts").select(DiscoverPost.selectWithLocation)
+            .eq("id", value: post.id).limit(1).execute().value
+        if let fresh = rows?.first { post = fresh }
     }
 
     // MARK: - Actions

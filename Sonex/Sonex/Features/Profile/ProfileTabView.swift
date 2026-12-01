@@ -39,10 +39,8 @@ struct ProfileTabView: View {
     @State private var userRSVPPosts: [DiscoverPostWithRSVP] = []
     @State private var isLoadingDiscoverPosts = false
     @State private var isLoadingRSVPPosts = false
-    @State private var showingEditPost = false
-    @State private var postToEdit: DiscoverPost?
-    @State private var showingDeletePostAlert = false
-    @State private var postToDelete: DiscoverPost?
+    /// A post or RSVP tapped on the profile: opens post details.
+    @State private var selectedPost: DiscoverPost?
     
     /// Own avatar: tap to add, change or remove the profile photo (SNX-71).
     private var profilePhotoButton: some View {
@@ -223,18 +221,12 @@ struct ProfileTabView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(userDiscoverPosts.prefix(10)) { post in
-                                        DiscoverPostPreviewCard(
-                                            post: post,
-                                            showMenu: true,
-                                            onEdit: {
-                                                postToEdit = post
-                                                showingEditPost = true
-                                            },
-                                            onDelete: {
-                                                postToDelete = post
-                                                showingDeletePostAlert = true
-                                            }
-                                        )
+                                        // Opens post details, where your own post
+                                        // can be edited or deleted (owner, Dec 1).
+                                        Button { selectedPost = post } label: {
+                                            DiscoverPostPreviewCard(post: post)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
                                 }
                                 .padding(.horizontal, 16)
@@ -276,15 +268,11 @@ struct ProfileTabView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(userRSVPPosts.prefix(10)) { rsvpPost in
-                                        DiscoverPostRSVPCard(
-                                            postWithRSVP: rsvpPost,
-                                            onRemoveRSVP: {
-                                                Task {
-                                                    try? await dbManager.removeRSVP(for: rsvpPost.post.id)
-                                                    await loadUserRSVPPosts()
-                                                }
-                                            }
-                                        )
+                                        // RSVP changes happen on post details.
+                                        Button { selectedPost = rsvpPost.post } label: {
+                                            DiscoverPostRSVPCard(postWithRSVP: rsvpPost)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
                                 }
                                 .padding(.horizontal, 16)
@@ -422,33 +410,14 @@ struct ProfileTabView: View {
         .sheet(isPresented: $showingExchangesOverlay) {
             ExchangesOverlayView()
         }
-        .sheet(isPresented: $showingEditPost) {
-            if let postToEdit = postToEdit {
-                EditDiscoverPostView(post: postToEdit) {
-                    showingEditPost = false
-                    self.postToEdit = nil
-                    // Refresh posts after editing
-                    Task {
-                        await loadUserDiscoverPosts()
-                    }
-                }
+        .sheet(item: $selectedPost, onDismiss: {
+            // An edit, delete or RSVP change may have happened there.
+            Task {
+                await loadUserDiscoverPosts()
+                await loadUserRSVPPosts()
             }
-        }
-        .alert("Delete Post", isPresented: $showingDeletePostAlert) {
-            Button("Cancel", role: .cancel) { 
-                postToDelete = nil
-            }
-            Button("Delete", role: .destructive) {
-                if let postToDelete = postToDelete {
-                    Task {
-                        try? await dbManager.deactivateDiscoverPost(postToDelete.id)
-                        self.postToDelete = nil
-                        await loadUserDiscoverPosts()
-                    }
-                }
-            }
-        } message: {
-            Text("Are you sure you want to delete this discover post?")
+        }) { post in
+            DiscoverPostDetailView(post: post)
         }
         .onAppear {
             Task {
@@ -2097,12 +2066,7 @@ private extension String {
 
 struct DiscoverPostPreviewCard: View {
     let post: DiscoverPost
-    let showMenu: Bool
-    let onEdit: (() -> Void)?
-    let onDelete: (() -> Void)?
-    
-    @State private var showingMenu = false
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Header with type and menu
@@ -2118,16 +2082,6 @@ struct DiscoverPostPreviewCard: View {
                 }
                 
                 Spacer()
-                
-                if showMenu {
-                    Button {
-                        showingMenu = true
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.caption)
-                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
-                    }
-                }
             }
             
             // Content
@@ -2188,25 +2142,11 @@ struct DiscoverPostPreviewCard: View {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
                 .strokeBorder(Color.sonexMilk.opacity(0.08), lineWidth: 0.5)
         }
-        .confirmationDialog("Post Options", isPresented: $showingMenu, titleVisibility: .visible) {
-            Button("Edit") {
-                onEdit?()
-            }
-            
-            Button("Delete", role: .destructive) {
-                onDelete?()
-            }
-            
-            Button("Cancel", role: .cancel) { }
-        }
     }
 }
 
 struct DiscoverPostRSVPCard: View {
     let postWithRSVP: DiscoverPostWithRSVP
-    let onRemoveRSVP: () -> Void
-    
-    @State private var showingMenu = false
     
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -2287,21 +2227,6 @@ struct DiscoverPostRSVPCard: View {
                             .lineLimit(1)
                     }
                 }
-
-                // Remove RSVP Button
-                Button {
-                    onRemoveRSVP()
-                } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "minus.circle")
-                            .font(.caption2)
-                        
-                        Text("Remove RSVP")
-                            .font(.caption2)
-                    }
-                    .foregroundStyle(Color.sonexError.opacity(0.8))
-                }
-                .padding(.top, 4)
             }
         }
         .padding(12)

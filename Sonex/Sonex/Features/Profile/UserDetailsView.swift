@@ -13,6 +13,7 @@ struct UserDetailsView: View {
     private let dbManager = SonexDBManager.shared
     
     @State private var userProfile: SonexUser?
+    @State private var selectedPost: DiscoverPost?
     @State private var userStats: UserStats?
     @State private var isLoadingProfile = false
     @State private var isLoadingStats = false
@@ -122,6 +123,8 @@ struct UserDetailsView: View {
         }
         .navigationTitle(userProfile?.username ?? "User Profile")
         .navigationBarTitleDisplayMode(.inline)
+        // Tapping a post or an RSVP opens post details (owner, Dec 1).
+        .sheet(item: $selectedPost) { DiscoverPostDetailView(post: $0) }
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             if let userProfile, currentUser != nil, !isCurrentUser {
@@ -230,7 +233,10 @@ extension UserDetailsView {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(userDiscoverPosts.prefix(10)) { post in
-                            UserDiscoverPostPreviewCard(post: post)
+                            Button { selectedPost = post } label: {
+                                UserDiscoverPostPreviewCard(post: post)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -273,7 +279,10 @@ extension UserDetailsView {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(userRSVPPosts.prefix(10)) { rsvpPost in
-                            UserRSVPPostPreviewCard(postWithRSVP: rsvpPost)
+                            Button { selectedPost = rsvpPost.post } label: {
+                                UserRSVPPostPreviewCard(postWithRSVP: rsvpPost)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 16)
