@@ -99,7 +99,8 @@ extension DiscoverPostType {
         }
     }
     
-    /// Returns whether this post type should show author information
+    /// Returns whether this post type should show author information.
+    /// Venues are curated by the Sonex team, so they never do.
     var showsAuthor: Bool { !isPermanentVenue }
     
     /// Returns whether RSVPs need approval for this type
@@ -626,6 +627,7 @@ struct RSVPOptionButton: View {
 // MARK: - Create Discover Post View
 struct CreateDiscoverPostView: View {
     let viewModel: DiscoverViewModel
+    @State private var showingSuggestVenue = false
     @Environment(TabRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
     
@@ -710,6 +712,17 @@ struct CreateDiscoverPostView: View {
             Form {
                 typeSection
 
+                // SNX-80: suggesting a venue lives here, next to the post types
+                // (owner, Dec 1; moved from the Nearby Posts list).
+                Section {
+                    Button { showingSuggestVenue = true } label: {
+                        Label("Suggest a Place", systemImage: "storefront")
+                            .fontWeight(.semibold)
+                    }
+                } footer: {
+                    Text("Know a record store, listening space or dancing bar that isn't on the map? Suggest it and the Sonex team will add it.")
+                }
+
                 // Events: when, then where (owner, Nov 20).
                 if isEventType {
                     eventTimingSection
@@ -786,6 +799,11 @@ struct CreateDiscoverPostView: View {
                 Button("OK") { }
             } message: {
                 Text(errorMessage)
+            }
+            .sheet(isPresented: $showingSuggestVenue) {
+                SuggestVenueView(startCenter: viewModel.userLocation.map {
+                    CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
+                })
             }
             .sheet(isPresented: $showingCrateSelection) {
                 CrateSelectionSheet(

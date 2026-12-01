@@ -35,3 +35,12 @@ final class LinkTests: XCTestCase {
         XCTAssertNil(ReceiveCodeLink.token(from: "some random QR text"))
     }
 }
+
+final class SonexAccountsTests: XCTestCase {
+    func testTeamAccount() {
+        XCTAssertTrue(SonexAccounts.isTeam(username: "admin"))
+        XCTAssertTrue(SonexAccounts.isTeam(username: "Admin"))
+        XCTAssertFalse(SonexAccounts.isTeam(username: "rpyrs"))
+        XCTAssertFalse(SonexAccounts.isTeam(username: nil))
+    }
+}

@@ -52,6 +52,13 @@ struct DiscoverPostDetailView: View {
     @State private var now = Date()
 
     private var tint: Color { post.type.color }
+
+    /// Venues and anything posted by the Sonex team's "admin" account show no
+    /// author and no link to that account's profile (owner, Dec 1).
+    private var showsAuthorLink: Bool {
+        guard post.type.showsAuthor, let author else { return false }
+        return !SonexAccounts.isTeam(username: author.username)
+    }
     private var isAuthor: Bool { viewerId != nil && post.authorId == viewerId }
     private var canReport: Bool { viewerId != nil && !isAuthor && !post.type.isPermanentVenue }
 
@@ -63,7 +70,7 @@ struct DiscoverPostDetailView: View {
                     VStack(alignment: .leading, spacing: 18) {
                         hero
                         VStack(alignment: .leading, spacing: 18) {
-                            if post.type.showsAuthor, author != nil { authorRow }
+                            if showsAuthorLink { authorRow }
                             actionBar
                             if let text = post.description?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
                                 card(title: "About") {
