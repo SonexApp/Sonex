@@ -13,6 +13,10 @@
 //  picks from the wishlist, Special Events can feature an owned record,
 //  private types keep their exact location private (SNX-27).
 //
+//  VIS-25 (owner, Dec 1): the same sheet edits an existing post (`editing`):
+//  the type is fixed, everything else is prefilled and can be changed (time,
+//  place, crate, record, title, description, how long it stays up).
+//
 //  Removed: the "Allow RSVPs" switch (it never did anything; event posts
 //  always take RSVPs) and the "Upgrade to Sonex Signature" button that had
 //  no action (D-12: no purchase in v1.0).
@@ -20,10 +24,17 @@
 
 import SwiftUI
 import MapKit
+import Supabase
 import SonexShared
 
 struct CreateDiscoverPostView: View {
-    let viewModel: DiscoverViewModel
+    /// The Discover map's model (current location, refresh after posting).
+    /// Nil when editing from post details.
+    var viewModel: DiscoverViewModel?
+    /// The post being edited, or nil for a new post.
+    var editing: DiscoverPost? = nil
+    /// Called after an edit is saved.
+    var onSaved: (() -> Void)? = nil
     @Environment(TabRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
     private let dbManager = SonexDBManager.shared
@@ -57,6 +68,12 @@ struct CreateDiscoverPostView: View {
     @State private var collectionRecords: [VinylEntry] = []
     @State private var currentUser: SonexUser?
     @State private var hasLoaded = false
+    /// Editing a crate drop / scouting post: keep its current end time unless
+    /// a new length is picked.
+    @State private var keepCurrentEnd = true
+
+    private var isEditing: Bool { editing != nil }
+    private var userLocation: SonexLocation? { viewModel?.userLocation }
 
     /// Tomorrow at the next whole hour.
     private static var defaultStart: Date {
@@ -99,7 +116,7 @@ struct CreateDiscoverPostView: View {
                 SonexBackdrop()
                 ScrollView {
                     VStack(alignment: .leading, spacing: 18) {
-                        typePicker
+                        if isEditing { editHeader } else { typePicker }
                         preview
                         if selectedType.supportsRecordLinking { recordCard }
                         if selectedType.supportsCrateLinking && !isEventType { crateCard }
@@ -116,7 +133,7 @@ struct CreateDiscoverPostView: View {
                 .scrollDismissesKeyboard(.interactively)
                 postBar
             }
-            .navigationTitle("New Post")
+            .navigationTitle(isEditing ? "Edit Post" : "New Post")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
@@ -132,7 +149,7 @@ struct CreateDiscoverPostView: View {
                 Text("\(lockedType?.displayName ?? "This type") is part of Sonex Signature. Signature is coming soon; Crate Drops and DJ Sets are free for everyone.")
             }
             .sheet(isPresented: $showingSuggestVenue) {
-                SuggestVenueView(startCenter: viewModel.userLocation.map {
+                SuggestVenueView(startCenter: userLocation.map {
                     CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
                 })
             }
@@ -159,10 +176,10 @@ struct CreateDiscoverPostView: View {
         }
         .task {
             await loadUserData()
-            setupDefaultValues()
+            if let editing { prefill(from: editing) } else { setupDefaultValues() }
             hasLoaded = true
         }
-        .onChange(of: selectedType) { setupDefaultValues() }
+        .onChange(of: selectedType) { if !isEditing { setupDefaultValues() } }
         .onChange(of: customAddress) { old, new in
             // Editing the address drops the found pin.
             if customLocation != nil && new != old { customLocation = nil }
@@ -211,6 +228,14 @@ struct CreateDiscoverPostView: View {
             }
             .buttonStyle(.plain)
         }
+    }
+
+    /// Editing: the type can't change.
+    private var editHeader: some View {
+        Label("Editing your \(selectedType.displayName)", systemImage: selectedType.icon)
+            .font(.title3.weight(.bold))
+            .foregroundStyle(Color.sonexMilk)
+            .accessibilityAddTraits(.isHeader)
     }
 
     private func typeTile(_ type: DiscoverPostType) -> some View {
@@ -317,6 +342,8 @@ struct CreateDiscoverPostView: View {
 
     private var previewTiming: String {
         switch selectedType {
+        case .crateDrop where isEditing && keepCurrentEnd, .scouting where isEditing && keepCurrentEnd:
+            return editing?.timingLabel() ?? ""
         case .crateDrop: return "Up for \(crateDropLength.rawValue) · near you"
         case .scouting: return "Up for \(scoutingLength.rawValue)"
         default: return DiscoverPost.eventDate(eventStart)
@@ -418,7 +445,8 @@ struct CreateDiscoverPostView: View {
 
     private var whenCard: some View {
         card("When") {
-            DatePicker("Starts", selection: $eventStart, in: Date()..., displayedComponents: [.date, .hourAndMinute])
+            DatePicker("Starts", selection: $eventStart, in: min(Date(), editing?.startDate ?? Date())...,
+                       displayedComponents: [.date, .hourAndMinute])
             Divider().overlay(Color.sonexMilk.opacity(0.1))
             DatePicker("Ends", selection: $eventEnd, in: eventStart.addingTimeInterval(15 * 60)...,
                        displayedComponents: [.date, .hourAndMinute])
@@ -430,7 +458,7 @@ struct CreateDiscoverPostView: View {
     private var whereCard: some View {
         card("Where") {
             Picker("Location", selection: $useCustomLocation) {
-                Text("Where I am").tag(false)
+                Text(isEditing ? "Keep the place" : "Where I am").tag(false)
                 Text(selectedType == .collectionSale ? "Another address" : "Somewhere else").tag(true)
             }
             .pickerStyle(.segmented)
@@ -471,9 +499,13 @@ struct CreateDiscoverPostView: View {
                 if let location = customLocation {
                     mapPreview(location)
                 }
+            } else if isEditing {
+                Label(editing?.visibleAddress ?? "The place you posted it", systemImage: "mappin.and.ellipse")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.sonexMilk.opacity(0.75))
             } else {
-                Label(viewModel.userLocation == nil ? "Turn on Location to post where you are." : "Pinned at your current location.",
-                      systemImage: viewModel.userLocation == nil ? "location.slash" : "location.fill")
+                Label(userLocation == nil ? "Turn on Location to post where you are." : "Pinned at your current location.",
+                      systemImage: userLocation == nil ? "location.slash" : "location.fill")
                     .font(.subheadline)
                     .foregroundStyle(Color.sonexMilk.opacity(0.75))
             }
@@ -483,7 +515,8 @@ struct CreateDiscoverPostView: View {
     /// Crate drops and scouting: always where you are, and others only see an
     /// approximate pin (SNX-27). Collection sales pick a place (VIS-21 round).
     private var privateLocationNote: some View {
-        Label("Posted where you are now. Others see an approximate pin, never your exact spot.",
+        Label(isEditing ? "Stays where you posted it. Others see an approximate pin, never your exact spot."
+                        : "Posted where you are now. Others see an approximate pin, never your exact spot.",
               systemImage: "lock.shield")
             .font(.footnote)
             .foregroundStyle(Color.sonexMilk.opacity(0.65))
@@ -521,11 +554,24 @@ struct CreateDiscoverPostView: View {
     }
 
     private var lengthCard: some View {
-        card("Stays up for") {
-            if selectedType == .crateDrop {
-                chips(CrateDropExpiration.allCases, selection: $crateDropLength)
-            } else {
-                chips(ScoutingExpiration.allCases, selection: $scoutingLength)
+        card(isEditing ? "Stays up" : "Stays up for") {
+            if isEditing {
+                Toggle(isOn: $keepCurrentEnd) {
+                    Text(editing?.endDate.map { $0 > Date() ? "Keep: ends \($0.formatted(.relative(presentation: .named)))" : "Keep: already ended" } ?? "Keep the current end")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.sonexMilk)
+                }
+                .tint(tint)
+            }
+            if !isEditing || !keepCurrentEnd {
+                if isEditing {
+                    Text("New length, from now:").font(.caption).foregroundStyle(Color.sonexMilk.opacity(0.6))
+                }
+                if selectedType == .crateDrop {
+                    chips(CrateDropExpiration.allCases, selection: $crateDropLength)
+                } else {
+                    chips(ScoutingExpiration.allCases, selection: $scoutingLength)
+                }
             }
             Text("Then it comes off the map on its own.")
                 .font(.caption).foregroundStyle(Color.sonexMilk.opacity(0.6))
@@ -591,10 +637,10 @@ struct CreateDiscoverPostView: View {
                     .font(.caption)
                     .foregroundStyle(Color.sonexMilk.opacity(0.7))
             }
-            Button { Task { await createPost() } } label: {
+            Button { Task { if isEditing { await saveEdits() } else { await createPost() } } } label: {
                 HStack(spacing: 8) {
                     if isCreating { ProgressView().tint(Color.sonexEspresso) }
-                    Text(isCreating ? "Posting…" : "Post to Discover")
+                    Text(isCreating ? (isEditing ? "Saving…" : "Posting…") : (isEditing ? "Save Changes" : "Post to Discover"))
                 }
                 .font(.headline)
                 .foregroundStyle(Color.sonexEspresso)
@@ -635,6 +681,80 @@ struct CreateDiscoverPostView: View {
             collectionRecords = owned
         } catch {
             print("Failed to load user data: \(error)")
+        }
+    }
+
+    // MARK: - Editing (VIS-25)
+
+    /// Fills the form from the post being edited.
+    private func prefill(from post: DiscoverPost) {
+        selectedType = post.type
+        title = post.title ?? ""
+        description = post.description ?? ""
+        defaultTitle = ""
+        defaultDescription = ""
+        if let start = post.startDate { eventStart = start }
+        if let end = post.endDate { eventEnd = end }
+        let crateId = post.crateId ?? post.metadataCrateId
+        selectedCrate = userCrates.first { $0.id == crateId }
+        if let recordId = post.recordId {
+            selectedRecord = (collectionRecords + wishlistRecords).first { $0.id == recordId }
+        }
+        useCustomLocation = false
+        customAddress = ""
+        customLocation = nil
+        keepCurrentEnd = true
+    }
+
+    /// Saves only what the form can change. The place is sent only when a new
+    /// address was found, so the server's privacy trigger (SNX-27) keeps the
+    /// exact location of private types where it is otherwise.
+    private func saveEdits() async {
+        guard let post = editing, missing == nil else { return }
+        isCreating = true
+        defer { isCreating = false }
+        do {
+            var changes: [String: AnyJSON] = [:]
+            let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+            let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
+            changes["title"] = trimmedTitle.isEmpty ? .null : .string(trimmedTitle)
+            changes["description"] = trimmedDescription.isEmpty ? .null : .string(trimmedDescription)
+
+            let iso = ISO8601DateFormatter()
+            switch selectedType {
+            case .crateDrop where !keepCurrentEnd:
+                changes["expires_at"] = .string(iso.string(from: Date().addingTimeInterval(crateDropLength.timeInterval)))
+            case .scouting where !keepCurrentEnd:
+                changes["expires_at"] = .string(iso.string(from: Date().addingTimeInterval(scoutingLength.timeInterval)))
+            case .crateDrop, .scouting:
+                break
+            default:
+                changes["starts_at"] = .string(iso.string(from: eventStart))
+                changes["expires_at"] = .string(iso.string(from: eventEnd))
+            }
+
+            if selectedType.supportsCustomLocation, useCustomLocation, let place = customLocation {
+                changes["latitude"] = .double(place.latitude)
+                changes["longitude"] = .double(place.longitude)
+                changes["address"] = customAddress.isEmpty ? .null : .string(customAddress)
+            }
+
+            if selectedType.supportsCrateLinking {
+                changes["crate_id"] = selectedCrate.map { .string($0.id) } ?? .null
+                // Keep the rest of the metadata; only the linked crate changes.
+                var metadata = try post.metadataJSON()
+                if let crate = selectedCrate { metadata["crate_id"] = .string(crate.id) } else { metadata["crate_id"] = nil }
+                changes["metadata"] = .object(metadata)
+            }
+            if selectedType.supportsRecordLinking {
+                changes["record_id"] = selectedRecord.map { .string($0.id) } ?? .null
+            }
+
+            try await dbManager.updateDiscoverPost(post.id, changes: changes)
+            onSaved?()
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
         }
     }
 
@@ -690,7 +810,7 @@ struct CreateDiscoverPostView: View {
         do {
             let request = MKLocalSearch.Request()
             request.naturalLanguageQuery = query
-            if let here = viewModel.userLocation {
+            if let here = userLocation {
                 request.region = MKCoordinateRegion(
                     center: CLLocationCoordinate2D(latitude: here.latitude, longitude: here.longitude),
                     latitudinalMeters: 50_000, longitudinalMeters: 50_000)
@@ -719,7 +839,7 @@ struct CreateDiscoverPostView: View {
                 location = custom
                 address = customAddress.isEmpty ? nil : customAddress
             } else {
-                guard let here = viewModel.userLocation else { throw DiscoverError.locationRequired }
+                guard let here = userLocation else { throw DiscoverError.locationRequired }
                 location = here
                 address = nil
             }
@@ -743,6 +863,7 @@ struct CreateDiscoverPostView: View {
             let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
             let trimmedDescription = description.trimmingCharacters(in: .whitespacesAndNewlines)
 
+            guard let viewModel else { return }
             try await viewModel.createDiscoverPost(
                 type: selectedType,
                 title: trimmedTitle.isEmpty ? nil : trimmedTitle,
@@ -773,5 +894,20 @@ private extension DiscoverPostType {
         case .event: "Listening party, release or pop-up"
         case .recordStore, .listeningSpace, .dancingBar: description
         }
+    }
+}
+
+extension DiscoverPost {
+    /// `metadata.crate_id` (`AnyCodable.value` is internal to SonexShared).
+    var metadataCrateId: String? {
+        guard let raw = metadata?["crate_id"] else { return nil }
+        return Mirror(reflecting: raw).children.first { $0.label == "value" }?.value as? String
+    }
+
+    /// The metadata as JSON, to edit and send back.
+    func metadataJSON() throws -> [String: AnyJSON] {
+        guard let metadata else { return [:] }
+        let data = try JSONEncoder().encode(metadata)
+        return try JSONDecoder().decode([String: AnyJSON].self, from: data)
     }
 }

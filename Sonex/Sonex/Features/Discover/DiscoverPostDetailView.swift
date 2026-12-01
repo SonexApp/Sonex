@@ -149,10 +149,10 @@ struct DiscoverPostDetailView: View {
             if let linkedCrate { PublicCrateView(crate: linkedCrate) }
         }
         .sheet(item: $detailsRecord) { AlbumDetailsView(vinyl: $0) }
-        // Your own post: edit its title and description here (owner, Dec 1).
+        // Your own post: edit it here (owner, Dec 1).
         .sheet(isPresented: $showingEdit) {
-            EditDiscoverPostView(post: post) {
-                showingEdit = false
+            // VIS-25: the full editor (the New Post sheet in edit mode).
+            CreateDiscoverPostView(viewModel: nil, editing: post) {
                 Task { await reloadPost() }
             }
         }
@@ -636,10 +636,7 @@ struct DiscoverPostDetailView: View {
     }
 
     private var linkedCrateId: String? {
-        if let id = post.crateId { return id }
-        // `AnyCodable.value` is internal to SonexShared; read it by reflection.
-        guard let raw = post.metadata?["crate_id"] else { return nil }
-        return Mirror(reflecting: raw).children.first { $0.label == "value" }?.value as? String
+        post.crateId ?? post.metadataCrateId
     }
 
     /// BUG-51: the crate row is read by id (crates are readable to signed-in

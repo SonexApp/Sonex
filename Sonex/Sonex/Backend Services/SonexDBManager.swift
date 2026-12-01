@@ -2584,44 +2584,24 @@ extension SonexDBManager {
             .value
     }
 
-    func updateDiscoverPost(_ postId: String, title: String? = nil, description: String? = nil) async throws {
-        print("✏️ [updateDiscoverPost] Updating discover post: \(postId)")
-        
-        guard userID != nil else { 
-            print("❌ [updateDiscoverPost] Not authenticated - userID is nil")
-            throw SonexDBError.notAuthenticated 
-        }
-        
-        guard isOnline else {
-            print("❌ [updateDiscoverPost] Cannot update post while offline")
-            throw SonexDBError.noNetworkConnection
-        }
-        
-        print("🌐 [updateDiscoverPost] Online mode - updating in database")
-        
-        do {
-            let sonexUserId = try await getCurrentSonexUserId()
-            
-            struct UpdatePayload: Codable {
-                let title: String?
-                let description: String?
-            }
-            
-            try await supabase
-                .from("discover_posts")
-                .update(UpdatePayload(title: title, description: description))
-                .eq("id", value: postId)
-                .eq("author_id", value: sonexUserId) // Only author can update
-                .execute()
-            
-            print("✅ [updateDiscoverPost] Successfully updated discover post")
-            
-        } catch {
-            print("❌ [updateDiscoverPost] Failed to update discover post: \(error)")
-            throw error
-        }
+    /// Updates any editable fields of the author's own post (VIS-25). RLS
+    /// (`discover_posts: update own`) and the `author_id` filter keep it to
+    /// the author; the location trigger re-privatizes a changed place (SNX-27).
+    func updateDiscoverPost(_ postId: String, changes: [String: AnyJSON]) async throws {
+        guard userID != nil else { throw SonexDBError.notAuthenticated }
+        guard isOnline else { throw SonexDBError.noNetworkConnection }
+        let sonexUserId = try await getCurrentSonexUserId()
+        let updated: [DiscoverPost] = try await supabase
+            .from("discover_posts")
+            .update(changes)
+            .eq("id", value: postId)
+            .eq("author_id", value: sonexUserId)
+            .select("id, author_id, type, active")
+            .execute()
+            .value
+        guard !updated.isEmpty else { throw SonexDBError.notOwner }
     }
-    
+
     /// Deactivates a discover post (only the author can deactivate)
     func deactivateDiscoverPost(_ postId: String) async throws {
         print("🗑️ [deactivateDiscoverPost] Deactivating discover post: \(postId)")
