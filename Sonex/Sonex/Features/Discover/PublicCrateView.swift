@@ -228,9 +228,13 @@ struct PublicCrateView: View {
         wishlistKeys = await db.wishlistAlbumKeys()
         do {
             let (loaded, userId) = try await (entriesTask, userIdTask)
-            entries = loaded
+            // SNX-82: a For Sale crate (Crate Drops) shows only records that
+            // are still listed with a price.
+            entries = crate.for_sale || crate.name == "For Sale"
+                ? loaded.filter { $0.forSale && ($0.askingPrice ?? 0) > 0 }
+                : loaded
             currentUserId = userId
-            position = loaded.isEmpty ? 0 : 1
+            position = entries.isEmpty ? 0 : 1
         } catch {
             loadError = error.localizedDescription
         }

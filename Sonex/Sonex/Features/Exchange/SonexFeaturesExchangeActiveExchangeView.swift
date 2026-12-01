@@ -113,15 +113,16 @@ private final class ActiveExchangeViewModel {
 
     // MARK: Load
 
+    /// BUG-35: the screen shows as soon as the records and messages are in
+    /// (the header comes from the list row); profiles and stats fill in after.
     func loadAll() async {
-        isLoading = true
-        defer { isLoading = false }
-        do {
-            async let usersTask:   Void = loadUsers()
-            async let vinylTask:   Void = loadVinyl()
-            async let messagesTask: Void = loadMessages()
-            _ = await (usersTask, vinylTask, messagesTask)
-        }
+        isLoading = soldVinyl == nil && messages.isEmpty
+        async let usersTask: Void = loadUsers()
+        async let vinylTask: Void = loadVinyl()
+        async let messagesTask: Void = loadMessages()
+        _ = await (vinylTask, messagesTask)
+        isLoading = false
+        await usersTask
     }
 
     private func loadUsers() async {
@@ -132,21 +133,20 @@ private final class ActiveExchangeViewModel {
             currentUser = me
             counterparty = cp
 
-            // Stats — fire concurrently
+            // Stats and the listing count, all at once.
+            nonisolated struct IdRow: Decodable, Sendable { let id: String }
             async let myStatsTask  = db.fetchUserStats(for: currentUserId)
             async let cpStatsTask  = db.fetchUserStats(for: counterpartyId)
-            let (myStats, cpStats) = try await (myStatsTask, cpStatsTask)
-            currentUserStats = myStats
-            counterpartyStats = cpStats
-
-            // Listing count for counterparty — fetch their for_sale entries
-            let cpListings: [VinylEntry] = try await SonexDBManager.shared.supabase
+            async let listingsTask: [IdRow] = SonexDBManager.shared.supabase
                 .from("vinyl_entries")
                 .select("id")
                 .eq("owner_id", value: counterpartyId)
                 .eq("for_sale", value: true)
                 .execute()
                 .value
+            let (myStats, cpStats, cpListings) = try await (myStatsTask, cpStatsTask, listingsTask)
+            currentUserStats = myStats
+            counterpartyStats = cpStats
             counterpartyListingCount = cpListings.count
         } catch {
             print("⚠️ [ActiveExchangeVM] loadUsers: \(error)")
@@ -268,13 +268,13 @@ struct ActiveExchangeView: View {
 
     private let db = SonexDBManager.shared
 
-    init(exchange: Exchange, currentUserId: String) {
+    /// - counterparty: already loaded by the list row (BUG-35), so the header shows at once.
+    init(exchange: Exchange, currentUserId: String, counterparty: SonexUser? = nil) {
         self.exchange = exchange
         self.currentUserId = currentUserId
-        _vm = State(initialValue: ActiveExchangeViewModel(
-            exchange: exchange,
-            currentUserId: currentUserId
-        ))
+        let model = ActiveExchangeViewModel(exchange: exchange, currentUserId: currentUserId)
+        model.counterparty = counterparty
+        _vm = State(initialValue: model)
     }
 
     var body: some View {

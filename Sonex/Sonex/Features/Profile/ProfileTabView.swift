@@ -93,7 +93,7 @@ struct ProfileTabView: View {
 
     var body: some View {
         ZStack {
-            SonexBackdrop()
+            TabLavaBackdrop(tab: .profile)
             
             ScrollView {
                 VStack(spacing: 24) {

@@ -77,6 +77,7 @@ extension SonexDBManager {
         // Ownership and crate membership changed server-side.
         await clearAllVinylEntriesCache()
         await clearCratesCache()
+        notifyCollectionChanged()
         notifyProfileStatsChanged(otherUserId: exchange.sellerId == exchange.lastActorId ? exchange.buyerId : exchange.sellerId)
         return exchange
     }

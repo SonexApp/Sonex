@@ -57,7 +57,7 @@ struct CollectionListView: View {
     
     var body: some View {
         ZStack {
-            SonexBackdrop()
+            TabLavaBackdrop(tab: .collection)
             
             VStack(spacing: 0) {
                 if !SonexDBManager.shared.isOnline {
@@ -191,7 +191,7 @@ struct CollectionListView: View {
                                     NavigationLink(destination: SingleCrateView(crate: crate)) {
                                         CrateView(crate: crate)
                                     }
-                                    .buttonStyle(PlainButtonStyle())
+                                    .buttonStyle(CratePressStyle())
                                 }
                             }
                             .padding(.horizontal, 24)
@@ -500,113 +500,22 @@ struct StatView: View {
     }
 }
 
+/// A crate on the Crates tab (VIS-16): the painted crate with its first
+/// covers peeking out. Covers come from the offline collection cache.
 struct CrateView: View {
     let crate: CrateWithCount
-    
-    var body: some View {
-        VStack(spacing: 0) {
-            // Record spines section
-            VStack(spacing: 0) {
-                // Colorful record spines
-                RecordSpinesView(count: crate.recordCount)
-                    .frame(height: 40)
-                    .padding(.horizontal, 20)
-                
-                // Crate body
-                ZStack {
-                    // Crate image background
-                    Image("crate")
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        // Retro theme: the teal art becomes a classic red milk
-                        // crate (grayscale keeps the shading, then Spicy tint).
-                        .grayscale(1)
-                        .colorMultiply(Color(red: 0.93, green: 0.36, blue: 0.30))
-                        .brightness(-0.05)
-                        .frame(height: 100)
-                        .clipped()
-                    
-                    // Crate label overlay
-                    VStack {
-                        Text(crate.name)
-                            .font(.caption)
-                            .fontWeight(.medium)
-                            .foregroundColor(getCrateLabelColor())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(getCrateLabelBackground())
-                            .cornerRadius(4)
-                        
-                        // Record count
-                        Text("\(crate.recordCount) records")
-                            .font(.caption2)
-                            .fontWeight(.regular)
-                            .foregroundColor(Color.sonexMilk.opacity(0.8))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.sonexEspresso.opacity(0.6))
-                            .cornerRadius(3)
-                            .padding(.bottom, 8)
-                    }
-                }
-                .frame(height: 80)
-            }
-            .background(Color.sonexSurface)
-            .cornerRadius(8)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color.sonexMilk.opacity(0.1), lineWidth: 0.5)
-            )
-        }
-    }
-    
-    private func getCrateLabelColor() -> Color {
-        switch crate.name {
-        case "For Sale":
-            return Color.sonexAccent
-        case "Funk":
-            return Color.sonexWarning
-        default:
-            return Color.sonexMilk
-        }
-    }
-    
-    private func getCrateLabelBackground() -> Color {
-        return Color.sonexEspresso.opacity(0.8)
-    }
-}
+    @State private var coverURLs: [String] = []
 
-struct RecordSpinesView: View {
-    let count: Int
-    
-    // Predefined colors for record spines
-    // Retro record spines: brand colors plus warm mid-tones.
-    private let spineColors: [Color] = [
-        .sonexSpicy, .sonexNeon, .sonexMilk, .sonexWarning, .sonexWine, .sonexOlive,
-        .sonexError, .sonexInfo, .sonexAccentDark, .sonexSecondary, .sonexAccentLight, .sonexSurfaceElevated
-    ]
-    
     var body: some View {
-        HStack(spacing: 1) {
-            ForEach(0..<min(count, 20), id: \.self) { index in
-                Rectangle()
-                    .fill(spineColors[index % spineColors.count])
-                    .frame(width: CGFloat.random(in: 2...5))
-            }
-            
-            if count == 0 {
-                // Empty state - show a few muted spines
-                ForEach(0..<5, id: \.self) { _ in
-                    Rectangle()
-                        .fill(Color.sonexMilk.opacity(0.1))
-                        .frame(width: CGFloat.random(in: 2...4))
+        PaintedCrateView(name: crate.name, recordCount: crate.recordCount, coverURLs: coverURLs)
+            .task(id: "\(crate.id)-\(crate.recordCount)") {
+                guard crate.recordCount > 0,
+                      let entries = try? await SonexDBManager.shared.fetchVinylEntries(inCrate: crate.id) else {
+                    coverURLs = []
+                    return
                 }
+                coverURLs = Array(entries.compactMap(\.coverArtUrl).prefix(4))
             }
-            
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity)
-        .clipped()
     }
 }
 

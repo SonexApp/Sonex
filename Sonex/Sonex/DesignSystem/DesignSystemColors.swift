@@ -221,15 +221,10 @@ enum SonexTheme {
 
 /// The screen background: simple, dark Espresso with a slight Wine accent (owner, Nov 20).
 struct SonexBackdrop: View {
+    /// VIS-15: the lava backdrop as a still frame. Tab roots use the moving
+    /// `LavaBackdrop()`; sheets and pushed screens use this, so nothing
+    /// animates behind them.
     var body: some View {
-        // Mostly flat Espresso; Wine only as a faint tint toward the bottom.
-        LinearGradient(stops: [
-            .init(color: .sonexEspresso, location: 0),
-            .init(color: .sonexEspresso, location: 0.55),
-            .init(color: Color.sonexWine.opacity(0.35), location: 1)
-        ], startPoint: .top, endPoint: .bottom)
-            .background(Color.sonexEspresso)
-            .ignoresSafeArea()
-            .allowsHitTesting(false)
+        LavaBackdrop(animated: false)
     }
 }

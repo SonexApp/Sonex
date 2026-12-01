@@ -29,6 +29,7 @@ struct DiscoverPostListView: View {
     @State private var selectedPost: DiscoverPost?
     /// Ticks once a minute so "Ends in…" and expired posts stay current.
     @State private var now = Date()
+    @State private var showingSuggestVenue = false
 
     var body: some View {
         NavigationStack {
@@ -66,12 +67,21 @@ struct DiscoverPostListView: View {
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
+                // SNX-80
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Suggest a Place") { showingSuggestVenue = true }
+                }
             }
         }
         .presentationDetents([.medium, .large])
         .presentationDragIndicator(.visible)
         .sheet(item: $selectedPost) { post in
             DiscoverPostDetailView(post: post)
+        }
+        .sheet(isPresented: $showingSuggestVenue) {
+            SuggestVenueView(startCenter: viewModel.userLocation.map {
+                CLLocationCoordinate2D(latitude: $0.latitude, longitude: $0.longitude)
+            })
         }
         .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { now = $0 }
     }

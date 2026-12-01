@@ -102,7 +102,7 @@ struct ExchangeTabView: View {
     var body: some View {
         NavigationStack(path: $navigationPath) {
             ZStack {
-                SonexBackdrop()
+                TabLavaBackdrop(tab: .exchange)
 
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
@@ -138,7 +138,8 @@ struct ExchangeTabView: View {
                 } else {
                     ActiveExchangeView(
                         exchange: exchange,
-                        currentUserId: vm.currentSonexUserId ?? ""
+                        currentUserId: vm.currentSonexUserId ?? "",
+                        counterparty: vm.counterpartyCache[exchange.id]
                     )
                     .hidesDock()
                 }

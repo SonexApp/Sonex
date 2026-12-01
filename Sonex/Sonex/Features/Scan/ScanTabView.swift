@@ -15,6 +15,9 @@
 import SwiftUI
 import SonexShared
 
+/// The Tap tab (VIS-17, design T5): vinyl-first. A turntable, the records
+/// you added last, and two buttons: add a record (no tag needed) or scan a
+/// Spin Tag (SNX-65 flow).
 struct ScanTabView: View {
     @State private var registrationData = VinylRegistrationData()
     @State private var nfcManager = NFCManager()
@@ -22,195 +25,153 @@ struct ScanTabView: View {
     @State private var showingRegistrationFlow = false
     @State private var isCheckingTag = false
     @State private var errorMessage: String?
-    
+    @State private var recent: [VinylEntry] = []
+    @State private var detailsRecord: VinylEntry?
+    @State private var showingAllRecent = false
+    @Environment(TabRouter.self) private var router
+
     var body: some View {
         ZStack {
-            SonexBackdrop()
-            
-            VStack(spacing: 24) {
-                Spacer()
-                headerSection
-                
-                Spacer()
-                
-                nfcScanningSection
-                
-                Spacer()
+            TabLavaBackdrop(tab: .scan)
+
+            ScrollView {
+                VStack(alignment: .leading, spacing: 24) {
+                    header
+                    TurntableView(isSpinning: router.selectedTab == .scan)
+                        .frame(maxWidth: 360)
+                        .frame(maxWidth: .infinity)
+                    if !recent.isEmpty { recentlyAdded }
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 12)
+                .padding(.bottom, 16)
             }
-            .padding()
+            .scrollBounceBehavior(.basedOnSize)
+            .safeAreaInset(edge: .bottom) { actions }
         }
-        .onChange(of: nfcManager.scannedTagHash) { tagHash in
-            if let tagHash = tagHash {
-                handleScannedTag(tagHash)
-            }
+        .onChange(of: nfcManager.scannedTagHash) { _, tagHash in
+            if let tagHash { handleScannedTag(tagHash) }
         }
-        .sheet(isPresented: $showingRegistrationFlow) {
-            registrationFlowSheet
+        .sheet(isPresented: $showingRegistrationFlow) { registrationFlowSheet }
+        .sheet(item: $detailsRecord) { AlbumDetailsView(vinyl: $0) }
+        .sheet(isPresented: $showingAllRecent) { RecentlyAddedListView() }
+        .task { await loadRecent() }
+        .onReceive(NotificationCenter.default.publisher(for: .collectionDidChange)) { _ in
+            Task { await loadRecent() }
+        }
+        // A record I sold through an exchange leaves my collection.
+        .onReceive(NotificationCenter.default.publisher(for: .liveUserChange)) { note in
+            guard let change = note.object as? LiveChange, change.table == .exchanges else { return }
+            Task { await loadRecent() }
         }
     }
-    
-    @ViewBuilder
-    private var headerSection: some View {
-        VStack(spacing: 8) {
-            Text("Add a Record")
-                .font(.title2)
-                .fontWeight(.semibold)
+
+    // MARK: Header
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Tap")
+                .font(.system(size: 34, weight: .bold))
                 .foregroundStyle(Color.sonexMilk)
-            
-            Text("Scan a blank Spin Tag to add a record.")
+                .accessibilityAddTraits(.isHeader)
+            Text("Build your collection, one record at a time.")
                 .font(.subheadline)
                 .foregroundStyle(Color.sonexMilk.opacity(0.7))
-                .multilineTextAlignment(.center)
-                .padding(.horizontal, 32)
         }
     }
-    
-    @ViewBuilder
-    private var nfcScanningSection: some View {
-        VStack(spacing: 32) {
-            nfcAnimationView
-            
-            VStack(spacing: 8) {
-                scanButton
-                newVinylButton
-            }
-            
-            statusMessagesView
-        }
-    }
-    
-    @ViewBuilder
-    private var nfcAnimationView: some View {
-        ZStack {
-            // Outer rings - animated
-            ForEach(0..<3, id: \.self) { index in
-                animatedRing(for: index)
-            }
-            
-            nfcCenterCircle
-        }
-    }
-    
-    @ViewBuilder
-    private func animatedRing(for index: Int) -> some View {
-        let ringSize = 200 + CGFloat(index * 40)
-        let animationDelay = Double(index) * 0.3
-        let baseAnimation = Animation.easeInOut(duration: 2.0)
-            .repeatForever(autoreverses: true)
-            .delay(animationDelay)
-        
-        Circle()
-            .strokeBorder(Color.sonexAccent.opacity(0.3), lineWidth: 2)
-            .frame(width: ringSize, height: ringSize)
-            .scaleEffect(nfcManager.isScanning ? 1.2 : 1.0)
-            .opacity(nfcManager.isScanning ? 0.2 : 0.6)
-            .animation(baseAnimation, value: nfcManager.isScanning)
-    }
-    
-    @ViewBuilder
-    private var nfcCenterCircle: some View {
-        ZStack {
-            Circle()
-                .fill(Color.sonexAccent.opacity(0.1))
-                .frame(width: 160, height: 160)
-            
-            Circle()
-                .strokeBorder(Color.sonexAccent, lineWidth: 3)
-                .frame(width: 160, height: 160)
-            
-            VStack(spacing: 8) {
-                Image(systemName: "wave.3.right.circle.fill")
-                    .font(.system(size: 48))
+
+    // MARK: Recently added (VIS-17c)
+
+    private var recentlyAdded: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Recently added")
+                    .font(.headline)
+                    .foregroundStyle(Color.sonexMilk)
+                Spacer()
+                Button("See all") { showingAllRecent = true }
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.sonexAccent)
-                
-                nfcStatusText
+            }
+            HStack(spacing: 10) {
+                ForEach(recent.prefix(4)) { record in
+                    Button { detailsRecord = record } label: {
+                        CachedAsyncImageView(url: record.coverArtUrl) {
+                            RoundedRectangle(cornerRadius: CoverStyle.cornerRadius).fill(Color.sonexSurfaceElevated)
+                        }
+                        .scaledToFill()
+                        .frame(maxWidth: .infinity)
+                        .aspectRatio(1, contentMode: .fit)
+                        .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
+                        .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel("\(record.title) by \(record.artist)")
+                }
+                ForEach(0..<max(0, 4 - recent.prefix(4).count), id: \.self) { _ in
+                    Color.clear.frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
+                }
             }
         }
     }
-    
-    @ViewBuilder
-    private var nfcStatusText: some View {
-        if isCheckingTag {
-            Text("Checking Tag...")
-                .font(.caption)
-                .foregroundStyle(Color.sonexMilk.opacity(0.7))
-        } else if nfcManager.isScanning {
-            Text("Scanning...")
-                .font(.caption)
-                .foregroundStyle(Color.sonexMilk.opacity(0.7))
-        }
-    }
-    @ViewBuilder 
-    private var newVinylButton: some View {
-        Button(action: {
-            // Start registration flow without NFC tag
-            registrationData.reset()
-            registrationData.nfcTagHash = nil
-            showingRegistrationFlow = true
-        }) {
-            Text("or add vinyl without a tag")
-                .font(.subheadline)
-                .foregroundStyle(Color.sonexMilk.opacity(0.7))
-                .underline()
-        }
-    }
-    @ViewBuilder
-    private var scanButton: some View {
-        Button(action: {
-            registrationData.reset()
-            if nfcManager.isScanning {
-                nfcManager.stopScanning()
-            } else {
-                nfcManager.startScanning()
-            }
-        }) {
-            scanButtonContent
-        }
-        .disabled(isCheckingTag || !nfcManager.isAvailable)
-        .padding(.horizontal, 32)
-    }
-    
-    @ViewBuilder
-    private var scanButtonContent: some View {
-        HStack(spacing: 12) {
-            Image(systemName: nfcManager.isScanning ? "stop.fill" : "wave.3.right.circle.fill")
-                .font(.title3)
-            
-            Text(nfcManager.isScanning ? "Cancel Scan" : "Start Scanning")
-                .fontWeight(.semibold)
-        }
-        .frame(maxWidth: .infinity)
-        .frame(height: 50)
-        .foregroundStyle(nfcManager.isScanning ? Color.sonexMilk : Color.sonexBackground)
-        .background(nfcManager.isScanning ? Color.sonexError : Color.sonexAccent)
-        .clipShape(RoundedRectangle(cornerRadius: 12))
-    }
-    
-    @ViewBuilder
-    private var statusMessagesView: some View {
-        VStack(spacing: 8) {
+
+    // MARK: Buttons (VIS-17d)
+
+    private var actions: some View {
+        VStack(spacing: 10) {
             if let error = errorMessage ?? nfcManager.lastError {
                 Text(error)
                     .font(.caption)
                     .foregroundStyle(Color.sonexError)
                     .multilineTextAlignment(.center)
             }
-            
-            if !nfcManager.isAvailable {
-                Text("Spin Tags need an iPhone with NFC")
-                    .font(.caption)
-                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
+            Button {
+                registrationData.reset()
+                registrationData.nfcTagHash = nil
+                showingRegistrationFlow = true
+            } label: {
+                Label("Add a Vinyl to Your Collection", systemImage: "plus")
+                    .font(.headline)
                     .multilineTextAlignment(.center)
+                    .foregroundStyle(Color.sonexEspresso)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .padding(.horizontal, 8)
+                    .background(Color.sonexNeon, in: RoundedRectangle(cornerRadius: 14))
             }
+            Button {
+                registrationData.reset()
+                errorMessage = nil
+                if nfcManager.isScanning { nfcManager.stopScanning() } else { nfcManager.startScanning() }
+            } label: {
+                Label(isCheckingTag ? "Checking Tag…" : (nfcManager.isScanning ? "Cancel Scan" : "Scan a Spin Tag"),
+                      systemImage: "wave.3.right")
+                    .font(.headline)
+                    .foregroundStyle(Color.sonexMilk)
+                    .frame(maxWidth: .infinity, minHeight: 52)
+                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.sonexMilk.opacity(0.8), lineWidth: 1.5))
+            }
+            .disabled(isCheckingTag || !nfcManager.isAvailable)
+            Text(nfcManager.isAvailable ? "Got a Spin Tag? Tap it to link it to a record."
+                                        : "Spin Tags need an iPhone with NFC.")
+                .font(.caption)
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
         }
-        .padding(.horizontal, 32)
+        .padding(.horizontal, 20)
+        .padding(.top, 8)
+        .padding(.bottom, 96) // clears the dock
     }
-    
+
+    // MARK: Data
+
+    private func loadRecent() async {
+        recent = (try? await dbManager.fetchRecentlyAddedRecords(limit: 4)) ?? recent
+    }
+
     @ViewBuilder
     private var registrationFlowSheet: some View {
         VinylRegistrationFlowView(
             registrationData: registrationData,
-            onComplete: { vinyl in
+            onComplete: { _ in
                 showingRegistrationFlow = false
                 registrationData.reset()
             },
@@ -220,7 +181,7 @@ struct ScanTabView: View {
             }
         )
     }
-    
+
     private func handleScannedTag(_ tagHash: String) {
         isCheckingTag = true
         errorMessage = nil

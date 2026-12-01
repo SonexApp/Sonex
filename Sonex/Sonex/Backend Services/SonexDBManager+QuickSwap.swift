@@ -88,6 +88,7 @@ extension SonexDBManager {
         let exchange = try await exchangeRPC("complete_quick_swap", params: CompleteSwapRPCParams(exchangeId: exchangeId))
         await clearAllVinylEntriesCache()
         await clearCratesCache()
+        notifyCollectionChanged()
         notifyProfileStatsChanged(otherUserId: exchange.sellerId)
         return exchange
     }

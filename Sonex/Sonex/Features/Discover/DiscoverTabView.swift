@@ -310,6 +310,14 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
         return post.isExpired()
     }
     
+    /// Removes expired posts locally (BUG-40). Only touches the array when
+    /// something actually expired, so the map doesn't redraw for nothing.
+    func pruneExpiredPosts() {
+        if discoverPosts.contains(where: isExpired) {
+            discoverPosts.removeAll(where: isExpired)
+        }
+    }
+
     /// Posts that are active, not expired, and match the current type filter.
     var filteredDiscoverPosts: [DiscoverPost] {
         discoverPosts.filter { post in
@@ -1515,6 +1523,7 @@ struct RSVPOptionButton: View {
 // MARK: - Create Discover Post View
 struct CreateDiscoverPostView: View {
     let viewModel: DiscoverViewModel
+    @Environment(TabRouter.self) private var router
     @Environment(\.dismiss) private var dismiss
     
     @State private var selectedType: DiscoverPostType = .crateDrop
@@ -1907,6 +1916,30 @@ struct CreateDiscoverPostView: View {
     
     @ViewBuilder
     private var crateSection: some View {
+        // SNX-82: a Crate Drop always shows the For Sale crate (every listed,
+        // priced record), so there's no picker.
+        if selectedType == .crateDrop {
+            Section("Linked Crate") {
+                if let crate = selectedCrate, crate.recordCount > 0 {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("For Sale").font(.subheadline.weight(.medium))
+                        Text("\(crate.recordCount) record\(crate.recordCount == 1 ? "" : "s") listed")
+                            .font(.caption)
+                            .foregroundColor(Color.sonexTextSecondary)
+                    }
+                    Text("Your Crate Drop shows every record you've listed for sale. Records sold later drop off it.")
+                        .font(.caption)
+                        .foregroundColor(Color.sonexTextSecondary)
+                } else {
+                    Text("List a record for sale to make a Crate Drop.")
+                        .font(.subheadline)
+                    Button("Go to My Collection") {
+                        dismiss()
+                        router.navigate(to: .collection)
+                    }
+                }
+            }
+        } else {
         Section("Linked Crate") {
             if let crate = selectedCrate {
                 HStack {
@@ -1948,6 +1981,7 @@ struct CreateDiscoverPostView: View {
                     .font(.caption)
                     .foregroundColor(Color.sonexTextSecondary)
             }
+        }
         }
     }
     
@@ -2044,7 +2078,7 @@ struct CreateDiscoverPostView: View {
     private var isFormValid: Bool {
         switch selectedType {
         case .crateDrop:
-            return selectedCrate != nil
+            return (selectedCrate?.recordCount ?? 0) > 0
         case .scouting:
             return selectedRecord != nil
         case .recordSwap, .collectionSale, .djSet, .event:
@@ -2446,10 +2480,11 @@ struct DiscoverTabView: View {
                 guard let id = note.object as? String else { return }
                 viewModel.discoverPosts.removeAll { $0.id == id }
             }
-            // Re-evaluate expired pins every 60 seconds while the view is on screen.
+            // BUG-40: drop expired pins on the phone every 60 s instead of
+            // re-fetching from the server; new and deleted posts still arrive
+            // through the live broadcast (listenForPostChanges).
             .onReceive(Timer.publish(every: 60, on: .main, in: .common).autoconnect()) { _ in
-                // Triggering a server refresh also prunes server-side expired posts.
-                Task { await viewModel.refreshDiscoverPosts() }
+                viewModel.pruneExpiredPosts()
             }
             .sheet(isPresented: $showingNewPost) {
                 CreateDiscoverPostView(viewModel: viewModel)

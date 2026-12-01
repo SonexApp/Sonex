@@ -2894,6 +2894,7 @@ extension SonexDBManager {
             }
             
             print("🎵 [registerVinyl] Vinyl registration completed successfully")
+            notifyCollectionChanged(vinylId: newVinyl.id) // VIS-17c: Recently added updates at once
             return newVinyl
             
         } catch {
