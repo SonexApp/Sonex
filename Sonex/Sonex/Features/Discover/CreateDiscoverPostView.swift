@@ -52,6 +52,9 @@ struct CreateDiscoverPostView: View {
     @State private var customLocation: SonexLocation?
     @State private var customAddress = ""
     @State private var isSearchingLocation = false
+    /// The address text a search filled in, so filling it doesn't count as
+    /// the user editing it (BUG-54).
+    @State private var foundAddress: String?
     @State private var selectedCrate: CrateWithCount?
     @State private var selectedRecord: VinylEntry?
     @State private var showingCrateSelection = false
@@ -71,6 +74,9 @@ struct CreateDiscoverPostView: View {
     /// Editing a crate drop / scouting post: keep its current end time unless
     /// a new length is picked.
     @State private var keepCurrentEnd = true
+    /// Set while `prefill` moves the start time, so the "keep the length"
+    /// handler doesn't shift the post's real end time (BUG-56).
+    @State private var isPrefilling = false
 
     private var isEditing: Bool { editing != nil }
     private var userLocation: SonexLocation? { viewModel?.userLocation }
@@ -175,16 +181,24 @@ struct CreateDiscoverPostView: View {
             }
         }
         .task {
+            // BUG-57: fill the form from the post right away, before the slow
+            // collection load, so that load can never overwrite what the user
+            // has already typed; afterwards only the crate / record pickers are
+            // matched up.
+            if let editing { prefill(from: editing) }
             await loadUserData()
-            if let editing { prefill(from: editing) } else { setupDefaultValues() }
+            if let editing { matchSelections(from: editing) } else { setupDefaultValues() }
             hasLoaded = true
         }
         .onChange(of: selectedType) { if !isEditing { setupDefaultValues() } }
         .onChange(of: customAddress) { old, new in
-            // Editing the address drops the found pin.
-            if customLocation != nil && new != old { customLocation = nil }
+            // Editing the address drops the found pin. BUG-54: the search
+            // writing the found address into the field is not an edit.
+            if customLocation != nil && new != old && new != foundAddress { customLocation = nil }
         }
         .onChange(of: eventStart) { oldStart, newStart in
+            // BUG-56: filling the form isn't the user moving the start.
+            if isPrefilling { isPrefilling = false; return }
             // Keep the same length when the start moves.
             let length = max(eventEnd.timeIntervalSince(oldStart), 15 * 60)
             eventEnd = newStart.addingTimeInterval(length)
@@ -623,7 +637,9 @@ struct CreateDiscoverPostView: View {
         case .recordSwap, .collectionSale, .djSet, .event:
             if title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return "Add a title" }
             if eventEnd <= eventStart { return "End after it starts" }
-            if useCustomLocation && customLocation == nil { return "Find the address, or use where you are" }
+            if useCustomLocation && customLocation == nil {
+                return isEditing ? "Find the address, or keep the place" : "Find the address, or use where you are"
+            }
             return nil
         case .recordStore, .dancingBar, .listeningSpace:
             return "This type can't be posted"
@@ -693,17 +709,27 @@ struct CreateDiscoverPostView: View {
         description = post.description ?? ""
         defaultTitle = ""
         defaultDescription = ""
-        if let start = post.startDate { eventStart = start }
-        if let end = post.endDate { eventEnd = end }
-        let crateId = post.crateId ?? post.metadataCrateId
-        selectedCrate = userCrates.first { $0.id == crateId }
-        if let recordId = post.recordId {
-            selectedRecord = (collectionRecords + wishlistRecords).first { $0.id == recordId }
+        if let start = post.startDate, start != eventStart {
+            isPrefilling = true
+            eventStart = start
         }
+        if let end = post.endDate { eventEnd = end }
         useCustomLocation = false
         customAddress = ""
         customLocation = nil
         keepCurrentEnd = true
+    }
+
+    /// After the collection loads: select the post's crate and record, unless
+    /// the user already picked something else.
+    private func matchSelections(from post: DiscoverPost) {
+        if selectedCrate == nil {
+            let crateId = post.crateId ?? post.metadataCrateId
+            selectedCrate = userCrates.first { $0.id == crateId }
+        }
+        if selectedRecord == nil, let recordId = post.recordId {
+            selectedRecord = (collectionRecords + wishlistRecords).first { $0.id == recordId }
+        }
     }
 
     /// Saves only what the form can change. The place is sent only when a new
@@ -821,7 +847,10 @@ struct CreateDiscoverPostView: View {
             }
             let coordinate = item.location.coordinate
             let found = [item.name, item.address?.shortAddress].compactMap { $0 }.joined(separator: ", ")
-            if !found.isEmpty { customAddress = found }
+            if !found.isEmpty {
+                foundAddress = found
+                customAddress = found
+            }
             customLocation = SonexLocation(latitude: coordinate.latitude, longitude: coordinate.longitude)
         } catch {
             errorMessage = "Couldn't find that place: \(error.localizedDescription)"

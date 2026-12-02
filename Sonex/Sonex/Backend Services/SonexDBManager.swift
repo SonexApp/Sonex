@@ -2149,6 +2149,7 @@ extension SonexDBManager {
                     .eq("id", value: existingRSVP.id)
                     .execute()
                 print("✅ [createRSVP] Updated existing RSVP")
+                notifyProfileStatsChanged() // BUG-53: Profile's My RSVPs reloads
             } else {
                 // Create new RSVP
                 struct RSVPPayload: Codable {
@@ -2162,6 +2163,7 @@ extension SonexDBManager {
                     .insert(RSVPPayload(event_id: eventId, user_id: sonexUserId, status: status.rawValue))
                     .execute()
                 print("✅ [createRSVP] Created new RSVP")
+                notifyProfileStatsChanged() // BUG-53: Profile's My RSVPs reloads
             }
             
         } catch {
@@ -2265,6 +2267,7 @@ extension SonexDBManager {
                 .execute()
             
             print("✅ [removeRSVP] Successfully removed RSVP")
+            notifyProfileStatsChanged() // BUG-53: Profile's My RSVPs reloads
             
         } catch {
             print("❌ [removeRSVP] Failed to remove RSVP: \(error)")

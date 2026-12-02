@@ -439,6 +439,7 @@ struct ProfileTabView: View {
             Task {
                 await loadUserStats()
                 await loadUserDiscoverPosts() // a post deleted from its details screen
+                await loadUserRSVPPosts()     // BUG-53: an RSVP made or changed anywhere
             }
         }
         // SNX-17: every tab stays alive in TabContentRouter's ZStack, so

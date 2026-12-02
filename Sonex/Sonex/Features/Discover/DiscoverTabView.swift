@@ -451,24 +451,24 @@ struct RSVPView: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(spacing: 32) {
+                VStack(spacing: 20) {
                     // Header
-                    VStack(spacing: 16) {
+                    VStack(spacing: 8) {
                         Image(systemName: post.type.icon)
-                            .font(.system(size: 48))
+                            .font(.system(size: 30))
                             .foregroundColor(post.type.color)
-                        
+
                         Text("RSVP to \(post.type.displayName)")
-                            .font(.title2)
+                            .font(.title3)
                             .fontWeight(.bold)
-                        
+
                         Text(post.title ?? "Event")
                             .font(.subheadline)
                             .foregroundColor(Color.sonexTextSecondary)
                     }
-                    
+
                     // RSVP Options
-                    VStack(spacing: 16) {
+                    VStack(spacing: 12) {
                         ForEach([RSVPStatus.going, .interested], id: \.self) { status in
                             RSVPOptionButton(
                                 status: status,
@@ -477,48 +477,49 @@ struct RSVPView: View {
                             )
                         }
                     }
-                    
-                    Spacer()
-                    
-                    // Action Buttons
-                    VStack(spacing: 16) {
-                        if currentRSVP != nil {
-                            Button("Remove RSVP") {
-                                Task {
-                                    await removeRSVP()
-                                }
-                            }
-                            .foregroundColor(Color.sonexError)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
-                            .disabled(isSubmitting)
-                        }
-                        
+                }
+                .padding()
+            }
+            // BUG-52: the buttons stay pinned at the bottom of the sheet, so
+            // Submit / Update / Remove are visible at the half-height detent.
+            .safeAreaInset(edge: .bottom) {
+                HStack(spacing: 12) {
+                    if currentRSVP != nil {
                         Button {
-                            Task {
-                                await submitRSVP()
-                            }
+                            Task { await removeRSVP() }
                         } label: {
-                            HStack {
-                                if isSubmitting {
-                                    ProgressView()
-                                        .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
-                                        .scaleEffect(0.8)
-                                }
-                                Text(currentRSVP == nil ? "Submit RSVP" : "Update RSVP")
-                            }
-                            .foregroundColor(isSubmitting ? Color.sonexMilk.opacity(0.6) : Color.sonexTextOnAccent)
-                            .frame(maxWidth: .infinity)
-                            .padding()
-                            .background(isSubmitting ? Color.sonexSurfaceElevated : Color.sonexAccent)
-                            .clipShape(RoundedRectangle(cornerRadius: 12))
+                            Text("Remove")
+                                .foregroundColor(Color.sonexError)
+                                .frame(maxWidth: .infinity)
+                                .padding()
+                                .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
                         }
                         .disabled(isSubmitting)
                     }
-                    .padding(.horizontal)
+
+                    Button {
+                        Task { await submitRSVP() }
+                    } label: {
+                        HStack {
+                            if isSubmitting {
+                                ProgressView()
+                                    .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
+                                    .scaleEffect(0.8)
+                            }
+                            Text(currentRSVP == nil ? "Submit RSVP" : "Update RSVP")
+                                .fontWeight(.semibold)
+                        }
+                        .foregroundColor(isSubmitting ? Color.sonexMilk.opacity(0.6) : Color.sonexTextOnAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding()
+                        .background(isSubmitting ? Color.sonexSurfaceElevated : Color.sonexAccent)
+                        .clipShape(RoundedRectangle(cornerRadius: 12))
+                    }
+                    .disabled(isSubmitting)
                 }
-                .padding()
+                .padding(.horizontal)
+                .padding(.vertical, 10)
+                .background(Color.sonexBackground)
             }
             .background(Color.sonexBackground)
             .navigationTitle("RSVP")
@@ -531,7 +532,7 @@ struct RSVPView: View {
                 }
             }
         }
-        .presentationDetents([.medium])
+        .presentationDetents([.medium, .large])
         .onAppear {
             selectedStatus = currentRSVP?.status ?? .interested
         }

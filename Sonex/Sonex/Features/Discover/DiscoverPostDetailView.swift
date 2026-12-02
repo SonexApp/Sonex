@@ -440,6 +440,8 @@ struct DiscoverPostDetailView: View {
                         Marker(post.title ?? post.type.displayName, systemImage: post.type.icon, coordinate: coordinate)
                             .tint(tint)
                     }
+                    // BUG-56b: a new place after an edit re-centers the map.
+                    .id("\(lat),\(lng)")
                     .frame(height: 150)
                     .clipShape(RoundedRectangle(cornerRadius: 14))
                     .allowsHitTesting(false)
