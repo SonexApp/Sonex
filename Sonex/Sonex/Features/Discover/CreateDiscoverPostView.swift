@@ -419,7 +419,7 @@ struct CreateDiscoverPostView: View {
                 } else {
                     Text("A Crate Drop shows the records you've listed for sale, and you haven't listed any yet.")
                         .font(.subheadline).foregroundStyle(Color.sonexMilk.opacity(0.8))
-                    pickButton("List a record in My Collection", icon: "tag") {
+                    pickButton("List a record in Your Crates", icon: "tag") {
                         dismiss()
                         router.navigate(to: .collection)
                     }

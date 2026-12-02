@@ -92,7 +92,7 @@ struct ProfileTabView: View {
 
     var body: some View {
         ZStack {
-            TabLavaBackdrop(tab: .profile)
+            TabBackdrop(tab: .profile)
             
             ScrollView {
                 VStack(spacing: 24) {
@@ -657,7 +657,7 @@ struct StatItemView: View {
                 
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.9))
             }
         }
         .buttonStyle(PlainButtonStyle())

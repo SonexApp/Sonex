@@ -102,7 +102,7 @@ struct ExchangeTabView: View {
     var body: some View {
         NavigationStack(path: $navigationPath) {
             ZStack {
-                TabLavaBackdrop(tab: .exchange)
+                TabBackdrop(tab: .exchange)
 
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: .sectionHeaders) {
@@ -288,7 +288,7 @@ struct ExchangeTabView: View {
                 .tint(Color.sonexAccent)
             Text(label)
                 .font(.subheadline)
-                .foregroundStyle(Color.sonexMilk.opacity(0.5))
+                .foregroundStyle(Color.sonexMilk.opacity(0.9))
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 16)
@@ -299,10 +299,10 @@ struct ExchangeTabView: View {
         VStack(spacing: 10) {
             Image(systemName: icon)
                 .font(.system(size: 28))
-                .foregroundStyle(Color.sonexMilk.opacity(0.2))
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
             Text(text)
                 .font(.subheadline)
-                .foregroundStyle(Color.sonexMilk.opacity(0.35))
+                .foregroundStyle(Color.sonexMilk.opacity(0.9))
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)

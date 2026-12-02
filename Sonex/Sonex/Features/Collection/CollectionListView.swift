@@ -24,6 +24,9 @@ struct CollectionListView: View {
     @State private var searchResults: [VinylSearchResult] = []
     @State private var isSearching = false
     @State private var searchTask: Task<Void, Never>?
+    /// VIS-27: search is a button beside the stats that opens into a field.
+    @State private var isSearchOpen = false
+    @FocusState private var isSearchFocused: Bool
     
     private let columns = [
         GridItem(.flexible()),
@@ -57,7 +60,7 @@ struct CollectionListView: View {
     
     var body: some View {
         ZStack {
-            TabLavaBackdrop(tab: .collection)
+            TabBackdrop(tab: .collection)
             
             VStack(spacing: 0) {
                 if !SonexDBManager.shared.isOnline {
@@ -71,52 +74,8 @@ struct CollectionListView: View {
                         .accessibilityAddTraits(.isStaticText)
                 }
 
-                // Header with stats
-                VStack(spacing: 8) {
-                    HStack(spacing: 16) {
-                        StatView(
-                            label: "RECORDS",
-                            value: "\(totalRecords)",
-                            color: Color.sonexMilk
-                        )
-                        
-                        
-                        StatView(
-                            label: "CRATES",
-                            value: "\(crates.count)",
-                            color: Color.sonexMilk
-                        )
-                        
-                        Spacer()
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 16)
-                    
-                    // Search bar
-                    HStack {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundColor(Color.sonexMilk.opacity(0.6))
-                        
-                        TextField("Search your collection...", text: $searchText)
-                            .sonexFieldStyle()
-                            .foregroundColor(Color.sonexMilk)
-                            .onChange(of: searchText) {
-                                performSearchWithDebounce()
-                            }
-                            // A search typed before the crates finished loading
-                            // found nothing; run it again once they arrive.
-                            .onChange(of: crates.map(\.id)) {
-                                if !searchText.isEmpty { performSearchWithDebounce() }
-                            }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(Color.sonexSurface)
-                    .cornerRadius(20)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
-                }
-                
+                headerRow
+
                 // Content based on search state
                 if !searchText.isEmpty {
                     // Search results view
@@ -168,16 +127,6 @@ struct CollectionListView: View {
                         }
                     }
                 } else {
-                    // Crates section header
-                    HStack {
-                        Text("CRATES")
-                            .font(.caption)
-                            .foregroundColor(Color.sonexMilk.opacity(0.6))
-                            .fontWeight(.medium)
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
-                    
                     // Crates grid
                     if isLoading {
                         Spacer()
@@ -224,7 +173,7 @@ struct CollectionListView: View {
                 }
             }
         }
-        .navigationTitle("My Collection")
+        .navigationTitle("Your Crates")
         .navigationBarTitleDisplayMode(.large)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task {
@@ -246,6 +195,55 @@ struct CollectionListView: View {
         }
     }
     
+    /// Stats and search share one row, so the crates start higher up (VIS-27).
+    private var headerRow: some View {
+        HStack(spacing: 16) {
+            if isSearchOpen {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                    TextField("Search your crates", text: $searchText)
+                        .focused($isSearchFocused)
+                        .foregroundStyle(Color.sonexMilk)
+                        .tint(Color.sonexAccent)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background(Color.sonexSurface.opacity(0.92), in: Capsule())
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                StatView(label: "RECORDS", value: "\(totalRecords)", color: Color.sonexMilk)
+                StatView(label: "CRATES", value: "\(crates.count)", color: Color.sonexMilk)
+                Spacer()
+            }
+
+            Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { isSearchOpen.toggle() }
+                if isSearchOpen { isSearchFocused = true } else { searchText = "" }
+            } label: {
+                Image(systemName: isSearchOpen ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.sonexMilk)
+                    .frame(width: 44, height: 44)
+                    .background(Color.sonexSurface.opacity(0.92), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isSearchOpen ? "Close search" : "Search your crates")
+        }
+        .frame(minHeight: 44)
+        .padding(.horizontal, 24)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
+        .onChange(of: searchText) { performSearchWithDebounce() }
+        // A search typed before the crates finished loading found nothing;
+        // run it again once they arrive.
+        .onChange(of: crates.map(\.id)) {
+            if !searchText.isEmpty { performSearchWithDebounce() }
+        }
+    }
+
     @MainActor
     private func loadCrates(forceRefresh: Bool = false) async {
         isLoading = true

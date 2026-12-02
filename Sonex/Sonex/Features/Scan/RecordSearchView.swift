@@ -5,6 +5,7 @@
 //  Step 1 of the registration flow.
 //  One search bar (SNX-19): the user types an album, an artist, or both.
 //  Results come from Apple Music (MusicKit) and MusicBrainz, ranked by match.
+//  A retail barcode (scanned on the Tap tab, or typed) is looked up exactly (SNX-92).
 //  Selecting a result stores the basic metadata and advances to CoverSelectionView.
 //
 
@@ -19,6 +20,8 @@ struct RecordSearchView: View {
     @State private var results: [UnifiedSearchResult] = []
     @State private var isSearching = false
     @State private var hasSearched = false
+    /// The catalog couldn't be reached (not the same as "no match").
+    @State private var barcodeSearchFailed = false
     @State private var searchTask: Task<Void, Never>?
     @FocusState private var isQueryFocused: Bool
 
@@ -37,8 +40,10 @@ struct RecordSearchView: View {
                 query = registrationData.artist.isEmpty
                     ? registrationData.title
                     : "\(registrationData.artist) - \(registrationData.title)"
+            } else if query.isEmpty, !registrationData.barcode.isEmpty {
+                query = registrationData.barcode // scanned on the Tap tab
             }
-            isQueryFocused = true
+            isQueryFocused = RetailBarcode.normalize(query) == nil
         }
         .task {
             await musicKitManager.requestAuthorization()
@@ -52,7 +57,7 @@ struct RecordSearchView: View {
             Image(systemName: "magnifyingglass")
                 .foregroundStyle(Color.sonexMilk.opacity(0.5))
 
-            TextField("Album, artist, or both", text: $query)
+            TextField("Album, artist, or barcode", text: $query)
                 .focused($isQueryFocused)
                 .foregroundStyle(Color.sonexMilk)
                 .autocorrectionDisabled()
@@ -94,7 +99,11 @@ struct RecordSearchView: View {
         } else if isSearching && results.isEmpty {
             searchingView
         } else if hasSearched && results.isEmpty {
-            noResultsView
+            if let barcode = RetailBarcode.normalize(query) {
+                noBarcodeMatchView(barcode)
+            } else {
+                noResultsView
+            }
         } else {
             resultsList
         }
@@ -162,6 +171,39 @@ struct RecordSearchView: View {
             }
             .padding(.top, 8)
 
+            Spacer()
+        }
+    }
+
+    private func noBarcodeMatchView(_ barcode: String) -> some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Image(systemName: "barcode")
+                .font(.system(size: 48))
+                .foregroundStyle(Color.sonexMilk.opacity(0.4))
+            Text(barcodeSearchFailed ? "Couldn't reach the catalog" : "No album with this barcode yet")
+                .font(.headline)
+                .foregroundStyle(Color.sonexMilk)
+            Text(barcodeSearchFailed ? "Check your connection and try again."
+                                     : "Search by name instead. The barcode \(barcode) is kept for your record.")
+                .font(.subheadline)
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
+                .multilineTextAlignment(.center)
+                .padding(.horizontal, 48)
+            Button(barcodeSearchFailed ? "Try Again" : "Search by Name") {
+                if barcodeSearchFailed {
+                    performSearch(for: query)
+                } else {
+                    registrationData.barcode = barcode
+                    query = ""
+                    isQueryFocused = true
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(Color.sonexAccent)
+            .padding(.horizontal, 24)
+            .padding(.vertical, 12)
+            .background(Color.sonexAccent.opacity(0.15), in: Capsule())
             Spacer()
         }
     }
@@ -292,6 +334,20 @@ struct RecordSearchView: View {
         isSearching = true
         hasSearched = false
 
+        if let barcode = RetailBarcode.normalize(searchQuery) {
+            searchTask = Task {
+                var found: [MusicBrainzRelease] = []
+                var failed = false
+                do { found = try await musicBrainzManager.searchReleases(barcode: barcode) } catch { failed = true }
+                guard !Task.isCancelled else { return }
+                results = found.map(UnifiedSearchResult.init(from:))
+                barcodeSearchFailed = failed
+                hasSearched = true
+                isSearching = false
+            }
+            return
+        }
+
         searchTask = Task {
             // Both sources take the same parsed query and run concurrently.
             // A MusicBrainz failure (e.g. rate limit) still shows Apple Music hits.
@@ -332,7 +388,9 @@ struct RecordSearchView: View {
 
         // Catalog number and barcode are left for the user to type from their
         // own copy: a search hit is one pressing of many, so pre-filling them
-        // recorded another pressing's codes (owner report, Nov 21).
+        // recorded another pressing's codes (owner report, Nov 21). A barcode
+        // the user scanned or typed is from their own copy, so it's kept.
+        if let barcode = RetailBarcode.normalize(query) { registrationData.barcode = barcode }
         if let mbRelease = result.musicBrainzRelease {
             registrationData.musicBrainzId = mbRelease.id
         }

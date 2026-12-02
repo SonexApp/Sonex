@@ -23,26 +23,30 @@ enum QRCodeImage {
     }
 }
 
-/// Live camera preview that reports the first QR code it reads.
-struct QRScannerView: UIViewControllerRepresentable {
+/// Live camera preview that reports the codes it reads: QR by default, or
+/// retail barcodes for the Tap tab (SNX-92).
+struct CodeScannerView: UIViewControllerRepresentable {
+    var types: [AVMetadataObject.ObjectType] = [.qr]
     /// Called once per distinct code on the main actor.
     let onCode: (String) -> Void
     /// Camera unavailable or permission denied.
     var onFailure: (String) -> Void = { _ in }
 
-    func makeUIViewController(context: Context) -> QRScannerController {
-        let controller = QRScannerController()
+    func makeUIViewController(context: Context) -> CodeScannerController {
+        let controller = CodeScannerController()
+        controller.types = types
         controller.onCode = onCode
         controller.onFailure = onFailure
         return controller
     }
 
-    func updateUIViewController(_ controller: QRScannerController, context: Context) {
+    func updateUIViewController(_ controller: CodeScannerController, context: Context) {
         controller.onCode = onCode
     }
 }
 
-final class QRScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+final class CodeScannerController: UIViewController, AVCaptureMetadataOutputObjectsDelegate {
+    var types: [AVMetadataObject.ObjectType] = [.qr]
     var onCode: (String) -> Void = { _ in }
     var onFailure: (String) -> Void = { _ in }
 
@@ -93,7 +97,7 @@ final class QRScannerController: UIViewController, AVCaptureMetadataOutputObject
         }
         session.addOutput(output)
         output.setMetadataObjectsDelegate(self, queue: .main)
-        output.metadataObjectTypes = [.qr]
+        output.metadataObjectTypes = types.filter(output.availableMetadataObjectTypes.contains)
 
         let layer = AVCaptureVideoPreviewLayer(session: session)
         layer.videoGravity = .resizeAspectFill

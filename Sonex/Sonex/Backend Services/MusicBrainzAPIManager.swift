@@ -7,6 +7,7 @@
 
 import Foundation
 import ImageIO
+import SonexShared
 
 @Observable
 class MusicBrainzAPIManager {
@@ -68,6 +69,14 @@ class MusicBrainzAPIManager {
         let title = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !artist.isEmpty, !title.isEmpty else { return [] }
         let lucene = "artist:\"\(RecordSearchQuery.luceneEscaped(artist))\" AND release:\"\(RecordSearchQuery.luceneEscaped(title))\""
+        let result: MusicBrainzReleaseSearchResult = try await search("release", query: lucene, limit: 10)
+        return result.releases
+    }
+
+    /// Every release carrying this retail barcode (SNX-92). `barcode` is digits
+    /// only (`RetailBarcode.normalize`), so it can't alter the query.
+    func searchReleases(barcode: String) async throws -> [MusicBrainzRelease] {
+        let lucene = RetailBarcode.variants(of: barcode).map { "barcode:\($0)" }.joined(separator: " OR ")
         let result: MusicBrainzReleaseSearchResult = try await search("release", query: lucene, limit: 10)
         return result.releases
     }

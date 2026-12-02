@@ -13,7 +13,7 @@
 //  - Discover posts display as interactive map annotations
 //  - Floating add button for creating new posts
 //  - Post type selection: Crate Drop, Event, DJ Set, Signing, Swap
-//  - Location-based post filtering with 10km radius
+//  - Location-based posts: 10 km around free members, 5 km around any area for Signature
 //  - Address resolution using reverse geocoding
 //  - Post expiration handling and display
 //  - Interactive post detail sheets
@@ -130,10 +130,12 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
     // Filter options for signature users
     var selectedPostTypes: Set<DiscoverPostType> = Set(DiscoverPostType.allCases)
     var showingTypeFilter = false
-    /// Radius drawn on the map for free users. The server enforces the real
-    /// limits (`nearby_discover_posts`: 10 km / 50 posts free, 50 km / 150 Signature).
+    /// Radius drawn on the map. The server enforces the same limits
+    /// (`nearby_discover_posts`): free members see 10 km around them; Signature
+    /// members see a tighter 5 km around wherever they take the map, so each
+    /// neighborhood is its own discovery (SNX-93, owner Dec 2).
     var maxSearchRadius: Double {
-        currentUser?.isSignature == true ? 50000 : 10000
+        currentUser?.isSignature == true ? 5000 : 10000
     }
 
     // MARK: Map area (SNX-66)
@@ -741,7 +743,7 @@ struct DiscoverTabView: View {
                 guard let location = newLocation else { return }
                 // Follow the user until they move the map themselves; after that,
                 // location updates don't re-centre it or reload posts — they can
-                // use "Reload posts here" (Signature) or the location button.
+                // use "Discover this area" (Signature) or the location button.
                 if !viewModel.userHasMovedMap {
                     recenterOnUser()
                 } else if viewModel.loadedCenter == nil {
@@ -789,7 +791,7 @@ struct DiscoverTabView: View {
                 }
                 Button("Not Now", role: .cancel) { }
             } message: {
-                Text("Get unlimited discover radius and advanced filtering with Sonex Signature.")
+                Text("Take the map to any neighborhood and discover what's there, plus advanced filtering, with Sonex Signature.")
             }
         }
         .navigationTitle("Discover")
@@ -853,18 +855,18 @@ struct DiscoverTabView: View {
                        ))
                 .tint(.sonexAccent)
                 
-                // Search radius circle for free users
-                if viewModel.currentUser?.isSignature == false {
-                    MapCircle(
-                        center: CLLocationCoordinate2D(
-                            latitude: userLocation.latitude,
-                            longitude: userLocation.longitude
-                        ),
-                        radius: viewModel.maxSearchRadius
-                    )
-                    .foregroundStyle(Color.sonexAccent.opacity(0.1))
-                    .stroke(Color.sonexAccent, lineWidth: 2)
-                }
+            }
+
+            // The area being shown: around the user (free), or around the
+            // neighborhood last loaded (Signature, SNX-93).
+            if let user = viewModel.currentUser,
+               let center = user.isSignature ? viewModel.loadedCenter : viewModel.userLocation {
+                MapCircle(
+                    center: CLLocationCoordinate2D(latitude: center.latitude, longitude: center.longitude),
+                    radius: viewModel.maxSearchRadius
+                )
+                .foregroundStyle(Color.sonexAccent.opacity(user.isSignature ? 0.05 : 0.1))
+                .stroke(Color.sonexAccent, lineWidth: 2)
             }
             
             // Discover posts markers — already filtered for type and expiration
@@ -917,7 +919,7 @@ struct DiscoverTabView: View {
         Button {
             Task { await viewModel.reloadAtMapCenter() }
         } label: {
-            Label("Reload posts here", systemImage: "arrow.clockwise")
+            Label("Discover this area", systemImage: "sparkle.magnifyingglass")
                 .font(.subheadline.weight(.semibold))
                 .padding(.horizontal, 16)
                 .padding(.vertical, 10)
@@ -1030,7 +1032,7 @@ struct PostTypeFilterSheet: View {
                             .font(.title2)
                             .fontWeight(.bold)
                         
-                        Text("Post type filtering is available for Sonex Signature members. Upgrade to filter discover posts by event type and see more posts in your area.")
+                        Text("Post type filtering is available for Sonex Signature members. Upgrade to filter discover posts by event type and discover other neighborhoods.")
                             .font(.subheadline)
                             .foregroundColor(Color.sonexTextSecondary)
                             .multilineTextAlignment(.center)

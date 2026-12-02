@@ -219,12 +219,14 @@ enum SonexTheme {
 
 // MARK: - Backdrop
 
-/// The screen background: simple, dark Espresso with a slight Wine accent (owner, Nov 20).
+/// The background of sheets and pushed screens.
 struct SonexBackdrop: View {
-    /// VIS-15: the lava backdrop as a still frame. Tab roots use the moving
-    /// `LavaBackdrop()`; sheets and pushed screens use this, so nothing
-    /// animates behind them.
+    /// VIS-26: the tie-dye backdrop as a still frame. Tab roots use the moving
+    /// `TabBackdrop`; sheets and pushed screens use this, so nothing
+    /// animates behind them. These screens are mostly text, often small and
+    /// muted, so the pattern is dimmed to half strength here.
     var body: some View {
-        LavaBackdrop(animated: false)
+        TieDyeBackdrop(animated: false)
+            .overlay(Color.black.opacity(0.5).ignoresSafeArea().allowsHitTesting(false))
     }
 }

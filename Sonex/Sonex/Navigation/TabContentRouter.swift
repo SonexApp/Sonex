@@ -15,25 +15,30 @@ struct TabContentRouter: View {
     var body: some View {
         ZStack {
             CollectionTabView()
-                .navigationStackWrapper(title: "My Crates")
+                .navigationStackWrapper(title: "Your Crates")
+                .environment(\.hostTab, .collection)
                 .tabVisible(router.selectedTab == .collection)
 
             // In a navigation stack like the other tabs, so the "Tap" title
             // sits below the status bar (RootView ignores the safe area).
             ScanTabView()
                 .navigationStackWrapper(title: "Tap")
+                .environment(\.hostTab, .scan)
                 .tabVisible(router.selectedTab == .scan)
 
             DiscoverTabView()
                 .navigationStackWrapper(title: "Discover")
+                .environment(\.hostTab, .discover)
                 .tabVisible(router.selectedTab == .discover)
 
             ExchangeTabView()
                 .navigationStackWrapper(title: "Exchange")
+                .environment(\.hostTab, .exchange)
                 .tabVisible(router.selectedTab == .exchange)
 
             ProfileTabView()
                 .navigationStackWrapper(title: "Profile")
+                .environment(\.hostTab, .profile)
                 .tabVisible(router.selectedTab == .profile)
         }
     }

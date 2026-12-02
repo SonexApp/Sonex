@@ -28,14 +28,19 @@ struct ScanTabView: View {
     @State private var recent: [VinylEntry] = []
     @State private var detailsRecord: VinylEntry?
     @State private var showingAllRecent = false
+    @State private var showingBarcodeScanner = false
+    /// Read by the scanner; the album search opens once the scanner has closed.
+    @State private var scannedBarcode: String?
+    /// VIS-28: two rows of three.
+    private static let recentCount = 6
     @Environment(TabRouter.self) private var router
 
     var body: some View {
         ZStack {
-            TabLavaBackdrop(tab: .scan)
+            TabBackdrop(tab: .scan)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
+                VStack(alignment: .leading, spacing: 16) {
                     header
                     TurntableView(isSpinning: router.selectedTab == .scan)
                         .frame(maxWidth: 360)
@@ -53,6 +58,12 @@ struct ScanTabView: View {
             if let tagHash { handleScannedTag(tagHash) }
         }
         .sheet(isPresented: $showingRegistrationFlow) { registrationFlowSheet }
+        .sheet(isPresented: $showingBarcodeScanner, onDismiss: startBarcodeRegistration) {
+            BarcodeScannerSheet { barcode in
+                scannedBarcode = barcode
+                showingBarcodeScanner = false
+            }
+        }
         .sheet(item: $detailsRecord) { AlbumDetailsView(vinyl: $0) }
         .sheet(isPresented: $showingAllRecent) { RecentlyAddedListView() }
         .task { await loadRecent() }
@@ -72,7 +83,7 @@ struct ScanTabView: View {
     private var header: some View {
         Text("Build your collection, one record at a time.")
             .font(.subheadline)
-            .foregroundStyle(Color.sonexMilk.opacity(0.7))
+            .foregroundStyle(Color.sonexMilk.opacity(0.9))
     }
 
     // MARK: Recently added (VIS-17c)
@@ -88,23 +99,23 @@ struct ScanTabView: View {
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(Color.sonexAccent)
             }
-            HStack(spacing: 10) {
-                ForEach(recent.prefix(4)) { record in
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: 3), spacing: 10) {
+                ForEach(recent.prefix(Self.recentCount)) { record in
                     Button { detailsRecord = record } label: {
-                        CachedAsyncImageView(url: record.coverArtUrl) {
-                            RoundedRectangle(cornerRadius: CoverStyle.cornerRadius).fill(Color.sonexSurfaceElevated)
-                        }
-                        .scaledToFill()
-                        .frame(maxWidth: .infinity)
-                        .aspectRatio(1, contentMode: .fit)
-                        .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
-                        .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+                        Color.clear
+                            .aspectRatio(1, contentMode: .fit)
+                            .overlay {
+                                CachedAsyncImageView(url: record.coverArtUrl) {
+                                    Rectangle().fill(Color.sonexSurfaceElevated)
+                                }
+                                .scaledToFill()
+                            }
+                            .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
+                            .shadow(color: .black.opacity(0.4), radius: 4, y: 2)
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .accessibilityLabel("\(record.title) by \(record.artist)")
-                }
-                ForEach(0..<max(0, 4 - recent.prefix(4).count), id: \.self) { _ in
-                    Color.clear.frame(maxWidth: .infinity).aspectRatio(1, contentMode: .fit)
                 }
             }
         }
@@ -133,33 +144,61 @@ struct ScanTabView: View {
                     .padding(.horizontal, 8)
                     .background(Color.sonexNeon, in: RoundedRectangle(cornerRadius: 14))
             }
-            Button {
-                registrationData.reset()
-                errorMessage = nil
-                if nfcManager.isScanning { nfcManager.stopScanning() } else { nfcManager.startScanning() }
-            } label: {
-                Label(isCheckingTag ? "Checking Tag…" : (nfcManager.isScanning ? "Cancel Scan" : "Scan a Spin Tag"),
-                      systemImage: "wave.3.right")
-                    .font(.headline)
-                    .foregroundStyle(Color.sonexMilk)
-                    .frame(maxWidth: .infinity, minHeight: 52)
-                    .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.sonexMilk.opacity(0.8), lineWidth: 1.5))
+            HStack(spacing: 10) {
+                // SNX-92: finds the album by the barcode on its sleeve.
+                Button {
+                    errorMessage = nil
+                    scannedBarcode = nil
+                    showingBarcodeScanner = true
+                } label: {
+                    secondaryLabel("Scan Barcode", icon: "barcode.viewfinder")
+                }
+                Button {
+                    registrationData.reset()
+                    errorMessage = nil
+                    if nfcManager.isScanning { nfcManager.stopScanning() } else { nfcManager.startScanning() }
+                } label: {
+                    secondaryLabel(isCheckingTag ? "Checking…" : (nfcManager.isScanning ? "Cancel Scan" : "Scan Spin Tag"),
+                                   icon: "wave.3.right")
+                }
+                .disabled(isCheckingTag || !nfcManager.isAvailable)
+                .opacity(nfcManager.isAvailable ? 1 : 0.5)
             }
-            .disabled(isCheckingTag || !nfcManager.isAvailable)
             Text(nfcManager.isAvailable ? "Got a Spin Tag? Tap it to link it to a record."
                                         : "Spin Tags need an iPhone with NFC.")
                 .font(.caption)
-                .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.85))
         }
         .padding(.horizontal, 20)
         .padding(.top, 8)
         .padding(.bottom, 90) // clears the dock (same clearance as the other tabs)
     }
 
+    private func secondaryLabel(_ title: String, icon: String) -> some View {
+        Label(title, systemImage: icon)
+            .font(.subheadline.weight(.semibold))
+            .lineLimit(1)
+            .minimumScaleFactor(0.75)
+            .foregroundStyle(Color.sonexMilk)
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .padding(.horizontal, 6)
+            .background(Color.black.opacity(0.45), in: RoundedRectangle(cornerRadius: 14))
+            .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(Color.sonexMilk.opacity(0.8), lineWidth: 1.5))
+    }
+
     // MARK: Data
 
     private func loadRecent() async {
-        recent = (try? await dbManager.fetchRecentlyAddedRecords(limit: 4)) ?? recent
+        recent = (try? await dbManager.fetchRecentlyAddedRecords(limit: Self.recentCount)) ?? recent
+    }
+
+    /// The scanner closed with a barcode: search for that album (SNX-92).
+    private func startBarcodeRegistration() {
+        guard let barcode = scannedBarcode else { return }
+        scannedBarcode = nil
+        registrationData.reset()
+        registrationData.barcode = barcode
+        showingRegistrationFlow = true
     }
 
     @ViewBuilder

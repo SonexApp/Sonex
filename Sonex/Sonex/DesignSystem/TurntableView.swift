@@ -22,13 +22,17 @@ struct TurntableView: View {
     private static let wine = Color(red: 0x5C / 255, green: 0x0A / 255, blue: 0x05 / 255)
     private static let bareWood = Color(red: 0x9A / 255, green: 0x6A / 255, blue: 0x42 / 255)
     private static let secondsPerTurn = 7.0
+    /// Height ÷ width. VIS-28 (owner, Dec 2): a wide, short deck (was 0.86),
+    /// which leaves the room to Recently added.
+    private static let heightRatio: CGFloat = 0.5
 
     private var running: Bool { isSpinning && !reduceMotion && scenePhase == .active }
 
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width
-            let platter = w * 0.74
+            let h = w * Self.heightRatio
+            let platter = h * 0.90
             ZStack(alignment: .topLeading) {
                 plinth
                 // Platter mat + record
@@ -50,14 +54,14 @@ struct TurntableView: View {
                         .allowsHitTesting(false)
                 }
                 .frame(width: platter, height: platter)
-                .offset(x: w * 0.06, y: w * 0.06)
+                .position(x: w * 0.38, y: h * 0.5)
 
-                tonearm(width: w)
-                knobs(width: w)
+                tonearm(width: w, height: h)
+                knobs(width: w, height: h)
             }
-            .frame(width: w, height: w * 0.86)
+            .frame(width: w, height: h)
         }
-        .aspectRatio(1 / 0.86, contentMode: .fit)
+        .aspectRatio(1 / Self.heightRatio, contentMode: .fit)
         .accessibilityHidden(true)
     }
 
@@ -68,8 +72,8 @@ struct TurntableView: View {
             .fill(Self.wine)
             .overlay(alignment: .top) {
                 Rectangle().fill(Self.bareWood).frame(height: 3)
-                    .clipShape(RoundedRectangle(cornerRadius: 14))
             }
+            .clipShape(RoundedRectangle(cornerRadius: 14))
             .overlay(
                 RoundedRectangle(cornerRadius: 14)
                     .fill(LinearGradient(colors: [.white.opacity(0.06), .clear, .black.opacity(0.25)],
@@ -100,36 +104,37 @@ struct TurntableView: View {
         .frame(width: size, height: size)
     }
 
-    private func tonearm(width w: CGFloat) -> some View {
-        let pivot = CGPoint(x: w * 0.88, y: w * 0.14)
+    private func tonearm(width w: CGFloat, height h: CGFloat) -> some View {
+        let pivot = CGPoint(x: w * 0.79, y: h * 0.20)
+        let needle = CGPoint(x: w * 0.53, y: h * 0.74)
         return ZStack {
             // Arm: from the pivot down onto the record's outer grooves.
             Path { p in
                 p.move(to: pivot)
-                p.addLine(to: CGPoint(x: w * 0.84, y: w * 0.52))
-                p.addLine(to: CGPoint(x: w * 0.70, y: w * 0.64))
+                p.addLine(to: CGPoint(x: w * 0.74, y: h * 0.60))
+                p.addLine(to: needle)
             }
             .stroke(LinearGradient(colors: [Color(white: 0.92), Color(white: 0.6)], startPoint: .top, endPoint: .bottom),
-                    style: StrokeStyle(lineWidth: w * 0.018, lineCap: .round, lineJoin: .round))
+                    style: StrokeStyle(lineWidth: h * 0.032, lineCap: .round, lineJoin: .round))
             .shadow(color: .black.opacity(0.6), radius: 3, x: 2, y: 3)
             // Headshell
             RoundedRectangle(cornerRadius: 2)
                 .fill(Color(white: 0.75))
-                .frame(width: w * 0.06, height: w * 0.035)
-                .rotationEffect(.degrees(-40))
-                .position(x: w * 0.69, y: w * 0.65)
+                .frame(width: h * 0.11, height: h * 0.06)
+                .rotationEffect(.degrees(-18))
+                .position(needle)
             // Pivot
-            Circle().fill(Color(white: 0.8)).frame(width: w * 0.08, height: w * 0.08)
-                .overlay(Circle().fill(Color(white: 0.45)).frame(width: w * 0.035))
+            Circle().fill(Color(white: 0.8)).frame(width: h * 0.15, height: h * 0.15)
+                .overlay(Circle().fill(Color(white: 0.45)).frame(width: h * 0.065))
                 .position(pivot)
         }
     }
 
-    private func knobs(width w: CGFloat) -> some View {
+    private func knobs(width w: CGFloat, height h: CGFloat) -> some View {
         HStack(spacing: w * 0.03) {
-            Circle().fill(Color(white: 0.75)).frame(width: w * 0.06)
-            Circle().fill(Color.sonexNeon).frame(width: w * 0.06)
+            Circle().fill(Color(white: 0.75)).frame(width: h * 0.11)
+            Circle().fill(Color.sonexNeon).frame(width: h * 0.11)
         }
-        .position(x: w * 0.86, y: w * 0.78)
+        .position(x: w * 0.87, y: h * 0.82)
     }
 }

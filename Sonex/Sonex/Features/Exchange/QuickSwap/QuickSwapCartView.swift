@@ -286,7 +286,7 @@ struct QuickSwapCartView: View {
 
     private var scanner: some View {
         ZStack(alignment: .bottom) {
-            QRScannerView(onCode: { code in Task { await model.handleScanned(code) } },
+            CodeScannerView(onCode: { code in Task { await model.handleScanned(code) } },
                           onFailure: { message in model.errorMessage = message; model.phase = .cart })
                 .ignoresSafeArea()
             RoundedRectangle(cornerRadius: 24)
