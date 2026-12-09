@@ -57,7 +57,9 @@ struct AlbumDetailsView: View {
     @State private var showingMakeOffer = false
 
     // Front / back cover (SNX-102)
-    @State private var showingBackCover = false
+    /// SNX-102b: the cover is a 3D record that turns slowly on its own.
+    @State private var spin = VinylSpin()
+    @State private var spineColor: Color?
     @State private var coverTarget: CoverSide = .front
     /// "Photograph front and back": after the front is saved, ask for the back.
     @State private var photographingBoth = false
@@ -233,6 +235,13 @@ struct AlbumDetailsView: View {
         .onChange(of: vinyl.backCoverUrl) {
             imageRefreshId = UUID()
         }
+        .task(id: vinyl.coverArtUrl) {
+            // The spine takes its color from the front cover's edge.
+            let image: UIImage? = if let url = vinyl.coverArtUrl, !url.isEmpty {
+                await ImageCacheManager.shared.image(for: url)
+            } else { nil }
+            spineColor = VinylSpineColor.color(for: vinyl, image: image)
+        }
         .sensoryFeedback(.success, trigger: copiedCode) { _, new in new != nil }
         .task {
             await loadInitialData()
@@ -271,105 +280,58 @@ struct AlbumDetailsView: View {
         showCameraView = true
     }
 
-    private func setShowingBack(_ back: Bool) {
-        guard back != showingBackCover, hasBackCover || !back else { return }
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { showingBackCover = back }
-    }
+    /// Turns the record to its front or back (after a new photo).
+    private func setShowingBack(_ back: Bool) { spin.show(back: back) }
 
     @ViewBuilder
     private var albumArtworkSection: some View {
-        let showsBack = showingBackCover && hasBackCover
         VStack(spacing: 16) {
-            ZStack(alignment: .topTrailing) {
-                // Disk-cached so the cover shows offline (SNX-30).
-                CachedAsyncImageView(url: showsBack ? vinyl.backCoverUrl : vinyl.coverArtUrl) {
-                    RoundedRectangle(cornerRadius: CoverStyle.cornerRadius)
-                        .fill(Color.sonexSurfaceElevated.opacity(0.3))
-                        .overlay {
-                            Image(systemName: "music.note")
-                                .font(.system(size: 40))
-                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
-                        }
-                }
-                .scaledToFill()
-                .frame(width: 350, height: 350)
-                .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
-                .id(imageRefreshId) // Force refresh when ID changes
-                .coverStickers(showsBack ? CoverStickers(isTagged: false, isForSale: false, isWishlisted: false)
-                                         : CoverStickers(vinyl: vinyl, isWishlisted: showsWishlistSticker, size: 48),
-                               inset: 12)
+            // SNX-102b: a 3D record with a front and a back (photos, or the
+            // generated sleeve and back), like the Spines shelf. It turns
+            // slowly; drag to push it either way.
+            SpinningVinylView(vinyl: vinyl, spin: spin, side: 300,
+                              spineColor: spineColor ?? VinylSpineColor.palette(for: vinyl.id),
+                              stickers: CoverStickers(vinyl: vinyl, isWishlisted: showsWishlistSticker, size: 44))
+                .id(imageRefreshId)          // reload after a new photo
                 .overlay {
-                    // Loading overlay for upload
                     if isUploadingImage {
-                        RoundedRectangle(cornerRadius: CoverStyle.cornerRadius)
-                            .fill(Color.sonexEspresso.opacity(0.5))
-                            .overlay(
-                                VStack {
-                                    ProgressView()
-                                        .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
-                                        .scaleEffect(1.2)
-                                    Text("Uploading...")
-                                        .font(.caption)
-                                        .foregroundColor(Color.sonexMilk)
-                                        .padding(.top, 8)
+                        Rectangle()
+                            .fill(Color.sonexEspresso.opacity(0.55))
+                            .frame(width: 300, height: 300)
+                            .overlay {
+                                VStack(spacing: 8) {
+                                    ProgressView().tint(Color.sonexMilk)
+                                    Text("Uploading…").font(.caption).foregroundStyle(Color.sonexMilk)
                                 }
-                            )
+                            }
                     }
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel(showsBack ? "Back cover" : "Front cover")
-                .accessibilityAction(named: showsBack ? "Show front cover" : "Show back cover") {
-                    setShowingBack(!showsBack)
-                }
 
-                // Camera: replaces the side on screen. Owner only, not for wishlist items.
-                if canEditCovers {
-                    Button {
-                        captureCover(showsBack ? .back : .front)
-                    } label: {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(Color.sonexMilk)
-                            .frame(width: 32, height: 32)
-                            .background(
-                                Circle()
-                                    .fill(Color.sonexEspresso.opacity(0.7))
-                                    .overlay(Circle().stroke(Color.sonexMilk.opacity(0.3), lineWidth: 1))
-                            )
-                            .frame(width: 44, height: 44)
-                            .contentShape(Rectangle())
+            Text("Drag to spin")
+                .font(.caption)
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                .accessibilityHidden(true)
+
+            // CTA: upload a new front or back cover (owner, not for wishlist items).
+            if canEditCovers {
+                Menu {
+                    Button { captureCover(.front) } label: { Label("Front Cover", systemImage: "square") }
+                    Button { captureCover(.back) } label: { Label("Back Cover", systemImage: "square.on.square") }
+                    if hasBackCover {
+                        Button(role: .destructive) { Task { await removeBackCover() } } label: {
+                            Label("Remove Back Cover", systemImage: "trash")
+                        }
                     }
-                    .accessibilityLabel(showsBack ? "Replace back cover" : "Replace front cover")
-                    .padding(.top, 2)
-                    .padding(.trailing, 2)
-                    .disabled(isUploadingImage)
-                }
-            }
-            // SNX-102: swipe sideways between front and back.
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 24).onEnded { value in
-                    guard hasBackCover, abs(value.translation.width) > max(50, abs(value.translation.height) * 2) else { return }
-                    setShowingBack(!showingBackCover)
-                }
-            )
-
-            if hasBackCover {
-                Picker("Cover side", selection: Binding(get: { showingBackCover }, set: { setShowingBack($0) })) {
-                    Text("Front").tag(false)
-                    Text("Back").tag(true)
-                }
-                .pickerStyle(.segmented)
-                .frame(maxWidth: 220)
-            } else if canEditCovers && !needsCoverPhotos {
-                Button {
-                    captureCover(.back)
                 } label: {
-                    Label("Add back cover", systemImage: "camera")
-                        .font(.subheadline.weight(.semibold))
-                        .foregroundStyle(Color.sonexAccent)
-                        .frame(minHeight: 44)
+                    Label("Upload Cover Art", systemImage: "camera.fill")
+                        .font(.headline)
+                        .foregroundStyle(Color.sonexEspresso)
+                        .padding(.horizontal, 24)
+                        .frame(minHeight: 48)
+                        .background(Color.sonexAccent, in: Capsule())
                 }
                 .disabled(isUploadingImage)
+                .accessibilityHint("Choose the front or back cover, then take or pick a photo.")
             }
 
             VStack(spacing: 4) {

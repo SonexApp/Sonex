@@ -136,7 +136,7 @@ struct UserDetailsView: View {
                 .padding()
             }
         }
-        .navigationTitle(userProfile?.username ?? "User Profile")
+        .navigationTitle(userProfile?.username ?? "Profile")
         .navigationBarTitleDisplayMode(.inline)
         // Tapping a post or an RSVP opens post details (owner, Dec 1).
         .sheet(item: $selectedPost) { DiscoverPostDetailView(post: $0) }
@@ -550,7 +550,7 @@ struct UserStatsDisplayView: View {
             HStack(alignment: .firstTextBaseline, spacing: 28) {
                 StatDisplayItemView(value: stats.cratesCount, title: "Crates")
                 StatDisplayItemView(value: stats.exchangesCount, title: "Exchanges")
-                StatDisplayItemView(value: stats.totalRecordsCount, title: "Records owned", isCompact: true)
+                StatDisplayItemView(value: stats.totalRecordsCount, title: "Records", isCompact: false)
             }
             
             // Second row: Following and Followers (temporarily disabled)

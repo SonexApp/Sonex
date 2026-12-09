@@ -13,7 +13,7 @@ import SwiftUI
 
 struct SleeveView<Face: View>: View {
     /// Thickness of the visible edge, in points.
-    var depth: CGFloat = 5
+    var depth: CGFloat = 4
     /// Edge color; defaults to a neutral cardboard tone.
     var edge: Color = SleeveEdge.cardboard
     /// Shadow blur; 0 draws no shadow (cheaper for sleeves deep in a pile).

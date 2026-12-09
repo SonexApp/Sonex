@@ -3,12 +3,15 @@
 //  Sonex
 //
 //  SNX-101 (redesigned Dec 9, owner reference): the crate's records stand in
-//  a row as tall, slim slabs, spine toward you, the cover face turned away.
+//  a row as tall, slim 3D sleeves (`Vinyl3DView`), resting almost spine-on.
 //  Each spine is a solid color taken from the cover's edge, with small
 //  artist + album lettering. Drag to scroll; the row wraps around, so it
-//  scrolls without end. Tilting the phone (any direction) turns the whole
-//  row to reveal more of the covers. Tap a record to open Album Details.
-//  With Reduce Motion, or without a motion sensor, the row holds still.
+//  scrolls without end. SNX-101c: tilting the phone left turns every record
+//  toward its front cover, tilting right toward its back (photo or the
+//  generated back), only as far as it can go without overlapping its
+//  neighbours; forward / back leans the row. Tap a record to open
+//  Album Details. With Reduce Motion, or without a motion sensor, the row
+//  holds still.
 //
 
 import CoreMotion
@@ -33,11 +36,19 @@ struct CrateSpinesView: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// How far the slabs are turned from facing you when the phone is level:
-    /// mostly spine, a sliver of cover.
-    private static let restingAngle: Double = 64
+    /// How far the records are turned when the phone is held as it was when
+    /// the view opened: almost spine-on (owner, Dec 9).
+    private static let restingAngle: Double = 88
     /// Spine thickness as a share of the slab's height.
     private static let spineShare: CGFloat = 0.058
+    /// Phone tilt (degrees) that turns the records as far as they can go.
+    private static let fullTilt: Double = 30
+    /// Perspective of each record (shared with the overlap limit). Gentle,
+    /// so the spine nearest the camera isn't blown up.
+    private static let perspective: CGFloat = 0.25
+    /// How much bigger than `slab` the nearest face gets at this perspective
+    /// (room the row reserves so records don't run into the caption).
+    private static let nearGrowth: CGFloat = 1.18
 
     private var usesTilt: Bool { !reduceMotion && tilt.isAvailable }
 
@@ -49,7 +60,7 @@ struct CrateSpinesView: View {
 
     var body: some View {
         GeometryReader { geo in
-            let slab = max(140, min(geo.size.width * 0.9, geo.size.height * 0.66, 460))
+            let slab = max(140, min(geo.size.width * 0.9, geo.size.height * 0.56, 420))
             VStack(spacing: 18) {
                 Spacer(minLength: 0)
                 row(width: geo.size.width, slab: slab)
@@ -62,7 +73,7 @@ struct CrateSpinesView: View {
         .onDisappear { tilt.stop() }
         .onChange(of: usesTilt) { updateTilt() }
         .sensoryFeedback(.selection, trigger: centredIndex)
-        .task(id: images.count) { spineColors = SpineColor.colors(for: entries, images: images) }
+        .task(id: images.count) { spineColors = VinylSpineColor.colors(for: entries, images: images) }
     }
 
     // MARK: - Row
@@ -72,10 +83,19 @@ struct CrateSpinesView: View {
         let spacing = slab * 0.24
         let reach = Int((width / 2) / spacing) + 3
         let base = Int(position.rounded())
-        // Tilt turns the row: left / right opens or closes the covers, forward
-        // / back leans the row (owner: "tilt 360").
-        let turn = Self.restingAngle - (usesTilt ? tilt.roll : 0)
-        let lean = usesTilt ? tilt.pitch * 0.35 : 0
+        // Tilt turns the row: left / right turns every record toward its
+        // front or its back, forward / back leans the row (owner: "tilt 360").
+        // Records only turn as far as they can without reaching a neighbour:
+        // the limit is where a record's on-screen width (plus the centred
+        // record's 4% zoom and a small gap) fills the space between centres.
+        let range = VinylBox.turnRange(around: Self.restingAngle,
+                                       maxWidth: (spacing - max(4, spacing * 0.08)) / 1.02,
+                                       side: slab, spine: spine, perspective: Self.perspective)
+        let unit = usesTilt ? min(max(tilt.roll / Self.fullTilt, -1), 1) : 0
+        let turn = unit >= 0
+            ? Self.restingAngle - unit * (Self.restingAngle - range.lowerBound)   // toward the front
+            : Self.restingAngle - unit * (range.upperBound - Self.restingAngle)   // toward the back
+        let lean = usesTilt ? tilt.pitch * 0.25 : 0
 
         return ZStack {
             if count > 0 {
@@ -85,20 +105,22 @@ struct CrateSpinesView: View {
                     let vinyl = entries[wrap(slot)]
                     let offset = CGFloat(slot) - position
                     let isCentre = slot == base
-                    RecordSlab(vinyl: vinyl,
-                               spineColor: spineColors[vinyl.id] ?? SpineColor.palette(for: vinyl.id),
-                               isWishlisted: isWishlistCrate,
-                               side: slab, spine: spine, angle: turn)
-                        .rotation3DEffect(.degrees(lean), axis: (x: 1, y: 0, z: 0), perspective: 0.4)
+                    Vinyl3DView(vinyl: vinyl, angle: turn, side: slab, spine: spine,
+                                spineColor: spineColors[vinyl.id] ?? VinylSpineColor.palette(for: vinyl.id),
+                                stickers: CoverStickers(vinyl: vinyl, isWishlisted: isWishlistCrate, size: 26),
+                                perspective: Self.perspective)
+                        .shadow(color: .black.opacity(0.45), radius: 10, x: 6, y: 8)
+                    .rotation3DEffect(.degrees(lean), axis: (x: 1, y: 0, z: 0), perspective: 0.2)
                         .scaleEffect(isCentre ? 1.04 : 1)
-                        .offset(x: offset * spacing - spine)
-                        // Each slab's cover face recedes behind the next one.
-                        .zIndex(Double(slot))
+                        .offset(x: offset * spacing)
+                        // A turned face recedes behind its neighbour: fronts
+                        // reach right, backs reach left.
+                        .zIndex(turn <= 90 ? Double(slot) : -Double(slot))
                         .onTapGesture { onOpen(vinyl) }
                 }
             }
         }
-        .frame(width: width, height: slab * 1.08)
+        .frame(width: width, height: slab * Self.nearGrowth * 1.04)
         .contentShape(Rectangle())
         .animation(reduceMotion || dragStart != nil ? nil : .spring(response: 0.35, dampingFraction: 0.85),
                    value: base)
@@ -168,141 +190,11 @@ struct CrateSpinesView: View {
     }
 }
 
-// MARK: - Slab
-
-/// One record as a thin box: the spine faces you (solid color, small
-/// lettering) and the cover face turns away at `angle`. Square corners.
-private struct RecordSlab: View {
-    let vinyl: VinylEntry
-    let spineColor: Color
-    let isWishlisted: Bool
-    let side: CGFloat
-    let spine: CGFloat
-    /// 0 = cover facing you, 90 = spine only.
-    let angle: Double
-
-    var body: some View {
-        ZStack(alignment: .leading) {
-            // Cover face, hinged on its left edge (where the spine meets it).
-            cover
-                .frame(width: side, height: side)
-                .rotation3DEffect(.degrees(angle), axis: (x: 0, y: 1, z: 0),
-                                  anchor: .leading, perspective: 0.45)
-            // Spine, hinged on its right edge, at a right angle to the cover.
-            spineFace
-                .frame(width: spine, height: side)
-                .rotation3DEffect(.degrees(angle - 90), axis: (x: 0, y: 1, z: 0),
-                                  anchor: .trailing, perspective: 0.45)
-                .offset(x: -spine)
-        }
-        .frame(width: side, height: side, alignment: .leading)
-        .offset(x: side / 2 - spine)        // centre on the spine, not the cover
-        .shadow(color: .black.opacity(0.45), radius: 10, x: 6, y: 8)
-        .accessibilityHidden(true)
-    }
-
-    private var cover: some View {
-        CoverImage(url: vinyl.coverArtUrl) { phase in
-            if let image = phase.image {
-                image.resizable().scaledToFill()
-            } else {
-                GeneratedSleeveArt(title: vinyl.title, artist: vinyl.artist, recordId: vinyl.id)
-            }
-        }
-        .coverStickers(CoverStickers(vinyl: vinyl, isWishlisted: isWishlisted, size: 26), inset: 8)
-        .clipShape(Rectangle())
-        // Faces turned away from the light read a little darker.
-        .overlay(Color.black.opacity(0.12 + angle / 90 * 0.25))
-    }
-
-    private var spineFace: some View {
-        let ink = SpineColor.isLight(spineColor) ? Color.sonexEspresso : Color.sonexMilk
-        return Rectangle()
-            .fill(spineColor)
-            .overlay(alignment: .leading) {
-                Rectangle().fill(.white.opacity(0.18)).frame(width: 1)   // catch-light on the edge
-            }
-            .overlay {
-                // Reads top to bottom, like most record spines.
-                HStack(spacing: 6) {
-                    Text(vinyl.artist).fontWeight(.bold)
-                    Text("·").opacity(0.6)
-                    Text(vinyl.title)
-                }
-                .font(.system(size: max(7, min(9, spine * 0.36)), weight: .medium))
-                .foregroundStyle(ink)
-                .lineLimit(1)
-                .frame(width: side - 24, height: spine, alignment: .center)
-                .rotationEffect(.degrees(90))
-            }
-    }
-}
-
-// MARK: - Spine colors
-
-/// Spines take a solid color from the cover's left edge (where a real
-/// sleeve's spine meets its front), or a stable fallback tone.
-private enum SpineColor {
-    private static let cache = NSCache<NSString, UIColor>()
-    private static let context = CIContext(options: [.workingColorSpace: NSNull()])
-
-    /// Dark, saturated tones that keep cream text readable.
-    private static let tones: [Color] = [
-        Color(red: 0.36, green: 0.04, blue: 0.02), Color(red: 0.13, green: 0.22, blue: 0.33),
-        Color(red: 0.18, green: 0.29, blue: 0.20), Color(red: 0.40, green: 0.25, blue: 0.08),
-        Color(red: 0.27, green: 0.16, blue: 0.33), Color(red: 0.15, green: 0.15, blue: 0.17),
-        Color(red: 0.45, green: 0.18, blue: 0.13), Color(red: 0.08, green: 0.30, blue: 0.32)
-    ]
-
-    /// A stable color from the record's ID (FNV-1a; see BUG-20).
-    static func palette(for id: String) -> Color {
-        var h: UInt64 = 0xcbf29ce484222325
-        for byte in id.utf8 { h = (h ^ UInt64(byte)) &* 0x100000001b3 }
-        return tones[Int(h % UInt64(tones.count))]
-    }
-
-    static func colors(for entries: [VinylEntry], images: [String: UIImage]) -> [String: Color] {
-        var result: [String: Color] = [:]
-        for vinyl in entries {
-            guard let url = vinyl.coverArtUrl, let image = images[url],
-                  let edge = edgeColor(of: image, key: url) else { continue }
-            result[vinyl.id] = Color(uiColor: edge)
-        }
-        return result
-    }
-
-    /// Average of the leftmost 4% of the cover.
-    private static func edgeColor(of image: UIImage, key: String) -> UIColor? {
-        if let hit = cache.object(forKey: key as NSString) { return hit }
-        guard let input = CIImage(image: image) else { return nil }
-        let e = input.extent
-        let strip = CGRect(x: e.minX, y: e.minY, width: max(1, e.width * 0.04), height: e.height)
-        guard let filter = CIFilter(name: "CIAreaAverage",
-                                    parameters: [kCIInputImageKey: input,
-                                                 kCIInputExtentKey: CIVector(cgRect: strip)]),
-              let output = filter.outputImage else { return nil }
-        var pixel = [UInt8](repeating: 0, count: 4)
-        context.render(output, toBitmap: &pixel, rowBytes: 4,
-                       bounds: CGRect(x: 0, y: 0, width: 1, height: 1), format: .RGBA8, colorSpace: nil)
-        let color = UIColor(red: CGFloat(pixel[0]) / 255, green: CGFloat(pixel[1]) / 255,
-                            blue: CGFloat(pixel[2]) / 255, alpha: 1)
-        cache.setObject(color, forKey: key as NSString)
-        return color
-    }
-
-    /// Light spines get espresso text, dark ones cream.
-    static func isLight(_ color: Color) -> Bool {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        UIColor(color).getRed(&r, green: &g, blue: &b, alpha: &a)
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b > 0.45
-    }
-}
-
 // MARK: - Tilt
 
 /// SNX-101: how far the phone is tilted from the way it was held when the
-/// view opened, in degrees, smoothed. `roll` (left / right) turns the row to
-/// reveal the covers; `pitch` (forward / back) leans it.
+/// view opened, in degrees, smoothed. `roll` (left / right) turns the row
+/// toward the fronts or the backs; `pitch` (forward / back) leans it.
 @Observable
 final class CollectionTiltMotion {
     private(set) var roll: Double = 0
@@ -336,11 +228,11 @@ final class CollectionTiltMotion {
     private func update(roll r: Double, pitch p: Double) {
         let base = baseline ?? (r, p)
         baseline = base
-        // Low-pass, then clamp: up to 40° of turn reveals most of a cover;
-        // the other way closes the row to spines only.
+        // Low-pass, then clamp to ±45° (the view maps ~35° to a full front
+        // or back).
         smoothed.roll += (r - base.roll - smoothed.roll) * 0.18
         smoothed.pitch += (p - base.pitch - smoothed.pitch) * 0.18
-        let newRoll = min(max(smoothed.roll * 1.4, -24), 40)
+        let newRoll = min(max(smoothed.roll, -45), 45)
         let newPitch = min(max(smoothed.pitch, -30), 30)
         if abs(newRoll - roll) > 0.4 { roll = newRoll }
         if abs(newPitch - pitch) > 0.4 { pitch = newPitch }

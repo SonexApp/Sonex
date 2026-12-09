@@ -568,7 +568,7 @@ struct SingleCrateView: View {
             : (x: 0, y: 0)
 
         return AnyView(
-            SleeveView(depth: 6, shadowRadius: 16, tilt: tilt) {
+            SleeveView(depth: 2, shadowRadius: 16, tilt: tilt) {
                 cardFace(vinyl: front, isInteractive: flipPhase == .idle)
             }
                 .frame(width: CrateStack.cardSize, height: CrateStack.cardSize)
