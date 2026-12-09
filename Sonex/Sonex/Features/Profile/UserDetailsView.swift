@@ -26,6 +26,10 @@ struct UserDetailsView: View {
     @State private var userRSVPPosts: [DiscoverPostWithRSVP] = []
     @State private var isLoadingDiscoverPosts = false
     @State private var isLoadingRSVPPosts = false
+
+    // SNX-98: their Wishlist and For Sale crates.
+    @State private var showcaseCrates: [ShowcaseCrate] = []
+    @State private var openCrate: ShowcaseCrate?
     
     @Environment(\.dismiss) private var dismiss
     
@@ -75,6 +79,11 @@ struct UserDetailsView: View {
                                     .multilineTextAlignment(.center)
                                     .padding(.horizontal, 16)
                             }
+
+                            // SNX-95: a Business links the venues it claimed.
+                            if userProfile.isBusiness {
+                                ClaimedVenueLinks(userId: userProfile.id) { selectedPost = $0 }
+                            }
                             
                             // Follow/Unfollow Button (only show if not current user)
                             if !isCurrentUser {
@@ -88,6 +97,12 @@ struct UserDetailsView: View {
                             }
                         }
                         
+                        // SNX-98: their Wishlist and For Sale crates.
+                        if !isCurrentUser && !showcaseCrates.isEmpty {
+                            showcaseCratesSection
+                                .padding(.horizontal, 16)
+                        }
+
                         // Discover Posts Sections
                         VStack(spacing: 24) {
                             // User's Created Posts Section
@@ -125,6 +140,10 @@ struct UserDetailsView: View {
         .navigationBarTitleDisplayMode(.inline)
         // Tapping a post or an RSVP opens post details (owner, Dec 1).
         .sheet(item: $selectedPost) { DiscoverPostDetailView(post: $0) }
+        // SNX-98a/b: Wishlist gets ownership badges; For Sale is the Discover stack.
+        .sheet(item: $openCrate, onDismiss: { Task { await loadShowcaseCrates() } }) { showcase in
+            PublicCrateView(crate: showcase.crate, mode: showcase.isWishlist ? .wishlist : .listing)
+        }
         .toolbarColorScheme(.dark, for: .navigationBar)
         .toolbar {
             if let userProfile, currentUser != nil, !isCurrentUser {
@@ -245,6 +264,31 @@ extension UserDetailsView {
         }
     }
     
+    /// SNX-98: painted crates like the Crates tab; tap opens the crate stack.
+    private var showcaseCratesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Crates")
+                .font(.headline)
+                .foregroundStyle(Color.sonexMilk)
+                .accessibilityAddTraits(.isHeader)
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)],
+                      spacing: 16) {
+                ForEach(showcaseCrates) { showcase in
+                    Button { openCrate = showcase } label: {
+                        PaintedCrateView(name: showcase.crate.name,
+                                         recordCount: showcase.records.count,
+                                         coverURLs: Array(showcase.records.compactMap(\.coverArtUrl).prefix(4)))
+                    }
+                    .buttonStyle(CratePressStyle())
+                    .disabled(showcase.records.isEmpty)
+                    .accessibilityLabel("\(showcase.crate.name), \(showcase.records.count) records")
+                    .accessibilityHint(showcase.records.isEmpty ? "Empty" : "Opens the crate")
+                }
+            }
+        }
+    }
+
     private var rsvpPostsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
@@ -325,7 +369,16 @@ extension UserDetailsView {
             group.addTask {
                 await self.loadFollowingStatus()
             }
+            group.addTask {
+                await self.loadShowcaseCrates()
+            }
         }
+    }
+
+    @MainActor
+    private func loadShowcaseCrates() async {
+        // Shown when it loads; the rest of the profile doesn't depend on it.
+        showcaseCrates = (try? await dbManager.fetchShowcaseCrates(ownerId: userId)) ?? showcaseCrates
     }
     
     @MainActor
@@ -492,10 +545,12 @@ struct UserStatsDisplayView: View {
     
     var body: some View {
         VStack(spacing: 16) {
-            // First row: Crates and Exchanges (non-interactive)
-            HStack(spacing: 32) {
+            // First row: Crates and Exchanges, with Records owned beside
+            // them as a smaller stat (VIS-30).
+            HStack(alignment: .firstTextBaseline, spacing: 28) {
                 StatDisplayItemView(value: stats.cratesCount, title: "Crates")
                 StatDisplayItemView(value: stats.exchangesCount, title: "Exchanges")
+                StatDisplayItemView(value: stats.totalRecordsCount, title: "Records owned", isCompact: true)
             }
             
             // Second row: Following and Followers (temporarily disabled)
@@ -530,22 +585,6 @@ struct UserStatsDisplayView: View {
                 .background(Color.sonexSurface)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            
-            // Third row: Total Records Owned (non-interactive)
-            VStack(spacing: 4) {
-                Text("\(stats.totalRecordsCount)")
-                    .font(.title2)
-                    .fontWeight(.bold)
-                    .foregroundStyle(Color.sonexMilk)
-                
-                Text("Records Owned")
-                    .font(.caption)
-                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Color.sonexSurface)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .padding(.horizontal, 16)
         .onReceive(NotificationCenter.default.publisher(for: .viewedUserStatsDidChange)) { notification in
@@ -562,18 +601,21 @@ struct UserStatsDisplayView: View {
 struct StatDisplayItemView: View {
     let value: Int
     let title: String
+    /// VIS-30: a secondary stat (Records owned) is a size smaller.
+    var isCompact = false
     
     var body: some View {
         VStack(spacing: 4) {
             Text("\(value)")
-                .font(.title2)
+                .font(isCompact ? .headline : .title2)
                 .fontWeight(.bold)
-                .foregroundStyle(Color.sonexMilk)
+                .foregroundStyle(Color.sonexMilk.opacity(isCompact ? 0.85 : 1))
             
             Text(title)
-                .font(.caption)
-                .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                .font(isCompact ? .caption2 : .caption)
+                .foregroundStyle(Color.sonexMilk.opacity(0.75))
         }
+        .accessibilityElement(children: .combine)
     }
 }
 

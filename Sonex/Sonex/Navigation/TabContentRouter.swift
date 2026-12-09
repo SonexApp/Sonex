@@ -41,6 +41,7 @@ struct TabContentRouter: View {
                 .environment(\.hostTab, .profile)
                 .tabVisible(router.selectedTab == .profile)
         }
+        .tabOnboarding() // SNX-96: first-visit tour per tab
     }
 }
 

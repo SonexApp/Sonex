@@ -25,7 +25,7 @@ struct GradingView: View {
                         albumCoverPlaceholder
                     }
                     .frame(width: 80, height: 80)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
                 } else {
                     albumCoverPlaceholder
                 }

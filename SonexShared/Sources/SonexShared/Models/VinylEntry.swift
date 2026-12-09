@@ -38,6 +38,8 @@ public struct VinylEntry: Codable, Identifiable {
     public var editionNotes: String?
     public var sleeveGrade: VinylGrade?
     public var locationNote: String?
+    /// Back cover photo in our own Storage (SNX-102); used by the Spines view.
+    public var backCoverUrl: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, artist, label, year, pressing, format
@@ -57,6 +59,7 @@ public struct VinylEntry: Codable, Identifiable {
         case editionNotes = "edition_notes"
         case sleeveGrade  = "sleeve_grade"
         case locationNote = "location_note"
+        case backCoverUrl = "back_cover_url"
     }
     
     public init(
@@ -82,7 +85,8 @@ public struct VinylEntry: Codable, Identifiable {
         releaseEdition: ReleaseEdition = .standard,
         editionNotes: String? = nil,
         sleeveGrade: VinylGrade? = nil,
-        locationNote: String? = nil
+        locationNote: String? = nil,
+        backCoverUrl: String? = nil
     ) {
         self.id = id
         self.ownerId = ownerId
@@ -107,5 +111,6 @@ public struct VinylEntry: Codable, Identifiable {
         self.editionNotes = editionNotes
         self.sleeveGrade = sleeveGrade
         self.locationNote = locationNote
+        self.backCoverUrl = backCoverUrl
     }
 }

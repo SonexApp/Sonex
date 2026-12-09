@@ -7,12 +7,25 @@
 //  price, and Make Offer to contact the seller. Swipe down for the next
 //  record, up for the previous one; tap the cover for Album Details.
 //
+//  SNX-98: also opens another user's For Sale crate (`.listing`, same as
+//  Discover) and their Wishlist crate (`.wishlist`), where each record says
+//  whether the viewer owns it (Offer to sell, SNX-99), already wants it, or
+//  can add it to their own Wishlist.
+//
 
 import SwiftUI
 import SonexShared
 
 struct PublicCrateView: View {
+    enum Mode {
+        /// Records for sale: grades, price, Make Offer.
+        case listing
+        /// Someone's Wishlist: ownership badges and actions (SNX-98a).
+        case wishlist
+    }
+
     let crate: Crate
+    var mode: Mode = .listing
 
     @State private var entries: [VinylEntry] = []
     @State private var isLoading = true
@@ -24,7 +37,15 @@ struct PublicCrateView: View {
     @State private var offerRecord: VinylEntry?
     @State private var detailsRecord: VinylEntry?
     @State private var loadError: String?
+    // SNX-98a: the viewer's own records, to badge the Wishlist.
+    /// nil when it couldn't load: then no badges or actions are shown.
+    @State private var viewerIndex: ViewerRecordIndex?
+    @State private var offerToSellRecord: VinylEntry?
+    @State private var offeredRecordIds: Set<String> = []
+    @State private var addingRecordId: String?
+    @State private var actionError: String?
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The signed-in user owns this crate: no offers on your own records.
     private var isOwner: Bool {
@@ -69,6 +90,13 @@ struct PublicCrateView: View {
         .sheet(item: $detailsRecord) { record in
             AlbumDetailsView(vinyl: record)
         }
+        .sheet(item: $offerToSellRecord) { record in
+            OfferToSellSheet(wanted: record, buyerId: crate.owner_id ?? record.ownerId,
+                             myCopies: WishlistMatch.matches(for: record, in: viewerIndex?.owned ?? [])) { _ in
+                offeredRecordIds.insert(record.id)
+            }
+        }
+        .errorAlert($actionError)
         .task { await loadData() }
     }
 
@@ -94,7 +122,7 @@ struct PublicCrateView: View {
                         DragGesture()
                             .onChanged { dragY = $0.translation.height }
                             .onEnded { value in
-                                withAnimation(.spring(response: 0.35, dampingFraction: 0.8)) {
+                                withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) {
                                     if value.translation.height > 80 { advance(by: 1) }
                                     else if value.translation.height < -80 { advance(by: -1) }
                                     dragY = 0
@@ -103,8 +131,8 @@ struct PublicCrateView: View {
                     )
                     .accessibilityLabel("\(front.title) by \(front.artist)")
                     .accessibilityHint("Opens album details. Swipe down for the next record.")
-                    .accessibilityAction(named: "Next record") { withAnimation { advance(by: 1) } }
-                    .accessibilityAction(named: "Previous record") { withAnimation { advance(by: -1) } }
+                    .accessibilityAction(named: "Next record") { withAnimation(reduceMotion ? nil : .default) { advance(by: 1) } }
+                    .accessibilityAction(named: "Previous record") { withAnimation(reduceMotion ? nil : .default) { advance(by: -1) } }
             }
         }
         .frame(height: CrateStack.cardSize + CGFloat(CrateStack.visibleBackCount) * CrateStack.peekOffset + 20,
@@ -124,7 +152,7 @@ struct PublicCrateView: View {
         .frame(width: CrateStack.cardSize, height: CrateStack.cardSize)
         .clipShape(RoundedRectangle(cornerRadius: CrateStack.cornerRadius))
         .coverStickers(CoverStickers(vinyl: vinyl,
-                                     isWishlisted: !isOwner && wishlistKeys.contains(vinyl.albumMatchKey),
+                                     isWishlisted: mode == .listing && !isOwner && wishlistKeys.contains(vinyl.albumMatchKey),
                                      size: 36), inset: 9)
     }
 
@@ -155,20 +183,24 @@ struct PublicCrateView: View {
                     .foregroundStyle(Color.sonexAccent)
             }
 
-            HStack(spacing: 8) {
-                gradeChip("Media", vinyl.mediaGrade)
-                gradeChip("Sleeve", vinyl.sleeveGrade)
-                priceChip(vinyl)
+            if mode == .wishlist {
+                if !isOwner, let viewerIndex { wishlistActions(for: vinyl, index: viewerIndex) }
+            } else {
+                HStack(spacing: 8) {
+                    gradeChip("Media", vinyl.mediaGrade)
+                    gradeChip("Sleeve", vinyl.sleeveGrade)
+                    priceChip(vinyl)
+                }
+
+                if let notes = vinyl.gradeNotes, !notes.isEmpty {
+                    Text(notes)
+                        .font(.caption)
+                        .foregroundStyle(Color.sonexMilk.opacity(0.65))
+                        .multilineTextAlignment(.center)
+                }
             }
 
-            if let notes = vinyl.gradeNotes, !notes.isEmpty {
-                Text(notes)
-                    .font(.caption)
-                    .foregroundStyle(Color.sonexMilk.opacity(0.65))
-                    .multilineTextAlignment(.center)
-            }
-
-            if !isOwner && vinyl.forSale {
+            if mode == .listing && !isOwner && vinyl.forSale {
                 Button { offerRecord = vinyl } label: {
                     Label("Make Offer", systemImage: "arrow.left.arrow.right")
                         .font(.headline)
@@ -185,7 +217,81 @@ struct PublicCrateView: View {
                     .foregroundStyle(Color.sonexMilk.opacity(0.4))
             }
         }
-        .animation(.easeInOut(duration: 0.2), value: vinyl.id)
+        .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: vinyl.id)
+    }
+
+    // MARK: - Wishlist badges (SNX-98a)
+
+    @ViewBuilder
+    private func wishlistActions(for vinyl: VinylEntry, index: ViewerRecordIndex) -> some View {
+        switch index.status(of: vinyl) {
+        case .youOwnThis:
+            VStack(spacing: 10) {
+                badge("You own this", systemImage: "checkmark.seal.fill", tint: .sonexAccent)
+                if offeredRecordIds.contains(vinyl.id) {
+                    Label("Offer sent. It's in Exchanges.", systemImage: "paperplane.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.85))
+                } else {
+                    primaryButton("Offer to sell", systemImage: "tag.fill") { offerToSellRecord = vinyl }
+                        .accessibilityHint("Offer them your copy of this record")
+                }
+            }
+        case .onYourWishlist:
+            badge("On your wishlist", systemImage: "heart.fill", tint: .sonexWarning)
+        case .notOwned:
+            Button {
+                Task { await addToMyWishlist(vinyl) }
+            } label: {
+                HStack(spacing: 8) {
+                    if addingRecordId == vinyl.id {
+                        ProgressView().tint(Color.sonexAccent)
+                    } else {
+                        Image(systemName: "plus")
+                    }
+                    Text("Wishlist")
+                }
+                .font(.headline)
+                .foregroundStyle(Color.sonexAccent)
+                .padding(.horizontal, 20)
+                .frame(minHeight: 44)
+                .overlay(Capsule().strokeBorder(Color.sonexAccent.opacity(0.7)))
+            }
+            .buttonStyle(.plain)
+            .disabled(addingRecordId != nil)
+            .accessibilityLabel("Add to your Wishlist")
+        }
+    }
+
+    private func badge(_ text: String, systemImage: String, tint: Color) -> some View {
+        Label(text, systemImage: systemImage)
+            .font(.subheadline.weight(.bold))
+            .foregroundStyle(tint)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 6)
+            .background(tint.opacity(0.15), in: Capsule())
+    }
+
+    private func primaryButton(_ title: String, systemImage: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: systemImage)
+                .font(.headline)
+                .foregroundStyle(Color.sonexEspresso)
+                .frame(maxWidth: .infinity)
+                .frame(height: 50)
+                .background(Color.sonexAccent, in: RoundedRectangle(cornerRadius: 12))
+        }
+    }
+
+    private func addToMyWishlist(_ vinyl: VinylEntry) async {
+        addingRecordId = vinyl.id
+        defer { addingRecordId = nil }
+        do {
+            let added = try await SonexDBManager.shared.addCopyToWishlist(vinyl)
+            viewerIndex?.wishlist.append(added)
+        } catch {
+            actionError = error.localizedDescription
+        }
     }
 
     private func gradeChip(_ label: String, _ grade: VinylGrade?) -> some View {
@@ -223,14 +329,20 @@ struct PublicCrateView: View {
 
     private func loadData() async {
         let db = SonexDBManager.shared
-        async let entriesTask = db.fetchVinylEntries(inCrate: crate.id)
+        let crateId = crate.id
+        async let entriesTask = db.fetchVinylEntries(inCrate: crateId)
         async let userIdTask = db.getCurrentSonexUserId()
-        wishlistKeys = await db.wishlistAlbumKeys()
+        if mode == .wishlist {
+            // Badges are a convenience: if they can't load, the stack still shows.
+            viewerIndex = try? await db.fetchViewerRecordIndex()
+        } else {
+            wishlistKeys = await db.wishlistAlbumKeys()
+        }
         do {
             let (loaded, userId) = try await (entriesTask, userIdTask)
             // SNX-82: a For Sale crate (Crate Drops) shows only records that
             // are still listed with a price.
-            entries = crate.for_sale || crate.name == "For Sale"
+            entries = mode == .listing && (crate.for_sale || crate.name == "For Sale")
                 ? loaded.filter { $0.forSale && ($0.askingPrice ?? 0) > 0 }
                 : loaded
             currentUserId = userId

@@ -130,12 +130,48 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
     // Filter options for signature users
     var selectedPostTypes: Set<DiscoverPostType> = Set(DiscoverPostType.allCases)
     var showingTypeFilter = false
-    /// Radius drawn on the map. The server enforces the same limits
-    /// (`nearby_discover_posts`): free members see 10 km around them; Signature
-    /// members see a tighter 5 km around wherever they take the map, so each
+
+    /// SNX-103: only posts by people the user follows (map and list share it).
+    var followingOnly = false {
+        didSet { if followingOnly != oldValue { Task { await refreshDiscoverPosts() } } }
+    }
+
+    // MARK: Radius (SNX-93, SNX-104)
+    /// Hyper-local radius choices, shown in miles (owner, Dec 9 follow-up).
+    /// Kept in metres for the server; every option stays under the tier caps
+    /// (3 mi ≈ 4.8 km < 5 km Signature, 6 mi ≈ 9.7 km < 10 km free).
+    static let metersPerMile = 1609.344
+    static let radiusOptionsMiles: [Double] = [0.25, 0.5, 1, 3, 6]
+    static let radiusOptions: [Double] = radiusOptionsMiles.map { $0 * metersPerMile }
+    static let defaultRadius: Double = 1 * metersPerMile
+
+    /// The tier cap. The server enforces the same limits
+    /// (`nearby_discover_posts`): free members see up to 10 km around them;
+    /// Signature members up to 5 km around wherever they take the map, so each
     /// neighborhood is its own discovery (SNX-93, owner Dec 2).
     var maxSearchRadius: Double {
         currentUser?.isSignature == true ? 5000 : 10000
+    }
+
+    /// Chips the user's tier allows.
+    var availableRadiusOptions: [Double] {
+        Self.radiusOptions.filter { $0 <= maxSearchRadius }
+    }
+
+    /// The radius the user picked (remembered per user), within the tier cap.
+    private var chosenRadius = DiscoverViewModel.defaultRadius
+    var searchRadius: Double { min(chosenRadius, maxSearchRadius) }
+
+    func setSearchRadius(_ meters: Double) {
+        guard meters != chosenRadius else { return }
+        chosenRadius = meters
+        if let key = radiusDefaultsKey { UserDefaults.standard.set(meters, forKey: key) }
+        Task { await refreshDiscoverPosts() }
+    }
+
+    /// Per user, so a shared phone keeps each member's choice. Not sensitive.
+    private var radiusDefaultsKey: String? {
+        currentUser.map { "discoverRadiusMeters.\($0.id)" }
     }
 
     // MARK: Map area (SNX-66)
@@ -147,13 +183,14 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
     var userHasMovedMap = false
 
     /// Signature users can reload posts for wherever the map now is, once it's
-    /// moved meaningfully (≥ 1.5 km) from the area already loaded.
+    /// moved meaningfully (≥ 1.5 km ≈ 1 mi, or half a smaller radius, SNX-104) from
+    /// the area already loaded.
     var canReloadAtMapCenter: Bool {
         guard currentUser?.isSignature == true, !isLoadingPosts,
               let mapCenter, let loadedCenter else { return false }
         let moved = CLLocation(latitude: mapCenter.latitude, longitude: mapCenter.longitude)
             .distance(from: CLLocation(latitude: loadedCenter.latitude, longitude: loadedCenter.longitude))
-        return moved >= 1500
+        return moved >= min(1500, searchRadius / 2)
     }
     
     // UI State
@@ -182,6 +219,11 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
     func loadCurrentUser() async {
         do {
             currentUser = try await dbManager.fetchCurrentUser()
+            if let key = radiusDefaultsKey,
+               let saved = UserDefaults.standard.object(forKey: key) as? Double,
+               Self.radiusOptions.contains(saved) {
+                chosenRadius = saved
+            }
             print("👤 [DiscoverViewModel] Loaded current user - Signature: \(currentUser?.isSignature ?? false)")
         } catch {
             print("❌ [DiscoverViewModel] Failed to load current user: \(error)")
@@ -198,9 +240,11 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
         // Type filter only when narrowed (the server ignores it for free users).
         let narrowed = selectedPostTypes.count < DiscoverPostType.allCases.count
         do {
-            discoverPosts = try await dbManager.fetchDiscoverPosts(
+            discoverPosts = try await dbManager.fetchNearbyDiscoverPosts(
                 near: center,
-                types: narrowed ? Array(selectedPostTypes) : nil)
+                types: narrowed ? Array(selectedPostTypes) : nil,
+                radiusMeters: searchRadius,
+                followingOnly: followingOnly)
             loadedCenter = center
         } catch {
             print("❌ [DiscoverViewModel] Failed to load discover posts: \(error.localizedDescription)")
@@ -402,37 +446,6 @@ class DiscoverViewModel: NSObject, CLLocationManagerDelegate {
             showingLocationAlert = true
         default:
             break
-        }
-    }
-}
-
-// MARK: - Discover Post Marker View
-struct DiscoverPostMarker: View {
-    let post: DiscoverPost
-    @State private var showingDetail = false
-    
-    var body: some View {
-        Button(action: {
-            showingDetail = true
-        }) {
-            ZStack {
-                Circle()
-                    .fill(post.type.color.gradient)
-                    .frame(width: 36, height: 36)
-                    .overlay(
-                        Circle()
-                            .stroke(Color.sonexMilk.opacity(0.9), lineWidth: 2)
-                    )
-                    .shadow(color: .black.opacity(0.2), radius: 4, x: 0, y: 2)
-                
-                Image(systemName: post.type.icon)
-                    .font(.system(size: 16, weight: .bold))
-                    .foregroundColor(Color.sonexMilk)
-            }
-        }
-        .buttonStyle(.plain)
-        .sheet(isPresented: $showingDetail) {
-            DiscoverPostDetailView(post: post)
         }
     }
 }
@@ -688,40 +701,31 @@ struct DiscoverTabView: View {
     @State private var showingNewPost = false
     @State private var showingPostList = false
     @State private var mapCameraPosition = MapCameraPosition.automatic
-    /// True while the map is moving because we re-centred it on the user.
+    /// True while the map is moving because we moved it (recenter, radius fit).
     @State private var isRecenteringOnUser = false
+    @Environment(TabRouter.self) private var router
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.scenePhase) private var scenePhase
 
-    /// Default Discover zoom (~2 km across): used on first load and whenever
-    /// the user taps the recenter button.
-    private static let defaultZoom = MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
-    
+    /// VIS-35: pins move only while Discover is on screen (like the backdrop).
+    private var animatesMarkers: Bool {
+        router.selectedTab == .discover && !reduceMotion && scenePhase == .active
+    }
+
     var body: some View {
         NavigationStack {
             ZStack {
                 // Map View
                 mapView
                 
-                // Search radius indicator for free users
-                if viewModel.currentUser?.isSignature == false {
-                    VStack {
-                        HStack {
-                            Spacer()
-                            SearchRadiusIndicator(
-                                radiusInMeters: viewModel.maxSearchRadius,
-                                isSignatureUser: viewModel.currentUser?.isSignature ?? false
-                            )
-                            .padding(.trailing, 16)
-                            .padding(.top, 16)
-                        }
-                        Spacer()
+                // SNX-104 radius chips; Signature can reload the area on screen.
+                VStack(spacing: 4) {
+                    if viewModel.currentUser != nil {
+                        DiscoverRadiusChips(viewModel: viewModel)
                     }
-                }
-                
-                // Signature: reload posts for the area now on screen
-                VStack {
                     if viewModel.canReloadAtMapCenter {
                         reloadAtMapCenterButton
-                            .padding(.top, 12)
+                            .padding(.top, 4)
                     }
                     Spacer()
                 }
@@ -751,6 +755,8 @@ struct DiscoverTabView: View {
                     Task { await viewModel.loadDiscoverPosts(near: location) }
                 }
             }
+            // SNX-104: zoom to fit the circle when the radius (or tier cap) changes.
+            .onChange(of: viewModel.searchRadius) { fitMapToRadius() }
             .task { await viewModel.listenForPostChanges() }
             .onReceive(NotificationCenter.default.publisher(for: .discoverPostRemoved)) { note in
                 guard let id = note.object as? String else { return }
@@ -863,7 +869,7 @@ struct DiscoverTabView: View {
                let center = user.isSignature ? viewModel.loadedCenter : viewModel.userLocation {
                 MapCircle(
                     center: CLLocationCoordinate2D(latitude: center.latitude, longitude: center.longitude),
-                    radius: viewModel.maxSearchRadius
+                    radius: viewModel.searchRadius
                 )
                 .foregroundStyle(Color.sonexAccent.opacity(user.isSignature ? 0.05 : 0.1))
                 .stroke(Color.sonexAccent, lineWidth: 2)
@@ -879,10 +885,7 @@ struct DiscoverTabView: View {
                             longitude: longitude
                         )
                     ) {
-                        DiscoverPostMarker(post: post)
-                            .onAppear {
-                                print("📍 [Map] Displaying annotation for post: \(post.title ?? "No title") at \(latitude), \(longitude)")
-                            }
+                        DiscoverPostMarker(post: post, animated: animatesMarkers)
                     }
                 } else {
                     let _ = print("⚠️ [Map] Skipping post with no coordinates: \(post.title ?? "No title")")
@@ -931,22 +934,37 @@ struct DiscoverTabView: View {
         .accessibilityHint("Loads the posts nearest the area shown on the map")
     }
     
-    /// Moves the map back to the user at the default zoom, resumes following
+    /// Moves the map back to the user, fitted to the radius, resumes following
     /// their location, and loads the posts around them.
     private func recenterOnUser() {
         guard let location = viewModel.userLocation else {
             viewModel.requestLocationPermission()
             return
         }
-        isRecenteringOnUser = true
         viewModel.userHasMovedMap = false
-        withAnimation(.easeInOut(duration: 0.35)) {
-            mapCameraPosition = .region(MKCoordinateRegion(
-                center: CLLocationCoordinate2D(latitude: location.latitude, longitude: location.longitude),
-                span: Self.defaultZoom
-            ))
-        }
+        moveCamera(to: location)
         Task { await viewModel.loadDiscoverPosts(near: location) }
+    }
+
+    /// SNX-104: frames the loaded area's circle (Signature: the neighborhood
+    /// loaded; free: around the user).
+    private func fitMapToRadius() {
+        let isSignature = viewModel.currentUser?.isSignature == true
+        guard let center = isSignature ? viewModel.loadedCenter ?? viewModel.userLocation
+                                       : viewModel.userLocation else { return }
+        moveCamera(to: center)
+    }
+
+    /// Centres the map on `center` with the whole search circle in view.
+    private func moveCamera(to center: SonexLocation) {
+        isRecenteringOnUser = true   // our move, not the user's
+        let span = viewModel.searchRadius * 2.3
+        let region = MKCoordinateRegion(
+            center: CLLocationCoordinate2D(latitude: center.latitude, longitude: center.longitude),
+            latitudinalMeters: span, longitudinalMeters: span)
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) {
+            mapCameraPosition = .region(region)
+        }
     }
 
     /// Opens the Nearby Posts list (owner, Nov 20).
@@ -1119,41 +1137,6 @@ struct PostTypeFilterSheet: View {
     }
 }
 
-// MARK: - Search Radius Indicator
-struct SearchRadiusIndicator: View {
-    let radiusInMeters: Double
-    let isSignatureUser: Bool
-    
-    private var radiusText: String {
-        if radiusInMeters >= 1000 {
-            let km = radiusInMeters / 1000
-            return String(format: "%.0fkm radius", km)
-        } else {
-            return String(format: "%.0fm radius", radiusInMeters)
-        }
-    }
-    
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "location.circle")
-                .foregroundColor(isSignatureUser ? .sonexAccent : Color.sonexAccent)
-            
-            Text(radiusText)
-                .font(.caption)
-                .fontWeight(.medium)
-            
-            if !isSignatureUser {
-                Image(systemName: "exclamationmark.circle.fill")
-                    .foregroundColor(Color.sonexWarning)
-                    .font(.caption)
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(.ultraThinMaterial, in: Capsule())
-    }
-}
-
 // MARK: - Record Selection Sheet
 struct RecordSelectionSheet: View {
     let records: [VinylEntry]
@@ -1209,7 +1192,7 @@ struct RecordSelectionSheet: View {
                                     }
                                 }
                                 .frame(width: 50, height: 50)
-                                .clipShape(RoundedRectangle(cornerRadius: 8))
+                                .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
                                 
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(record.title)

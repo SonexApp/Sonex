@@ -275,7 +275,7 @@ struct TradeRecordTile: View {
                                 .overlay(Image(systemName: "music.note").foregroundStyle(Color.sonexMilk.opacity(0.3)))
                         }
                     }
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
 
                     if isSelected {
                         Image(systemName: "checkmark.circle.fill")

@@ -1,5 +1,11 @@
 import Foundation
 
+/// Profile kind chosen at Create Profile (SNX-95).
+public enum AccountType: String, Codable, CaseIterable {
+    case collector, business
+    public var displayName: String { self == .collector ? "Collector" : "Business" }
+}
+
 public struct SonexUser: Codable, Identifiable {
     public let id: String
     public let userId: String
@@ -12,6 +18,14 @@ public struct SonexUser: Codable, Identifiable {
     public let createdAt: String?
     /// Version of the Terms + Privacy Policy last accepted (SNX-28); set by the server.
     public var termsVersion: String?
+    /// "collector" (default) or "business" (SNX-95). Optional so older cached
+    /// profiles still decode; use `isBusiness`.
+    public var accountType: String?
+    /// Server-set only (SNX-105); never sent by the app.
+    public var isAdmin: Bool?
+
+    public var isBusiness: Bool { accountType == AccountType.business.rawValue }
+    public var isAdminUser: Bool { isAdmin == true }
     
     public init(
         id: String,
@@ -43,6 +57,8 @@ public struct SonexUser: Codable, Identifiable {
         case isSignature = "is_signature"
         case createdAt   = "created_at"
         case termsVersion = "terms_version"
+        case accountType = "account_type"
+        case isAdmin = "is_admin"
     }
 }
 //

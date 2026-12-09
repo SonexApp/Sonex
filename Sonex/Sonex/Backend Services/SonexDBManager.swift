@@ -13,6 +13,8 @@ struct UserProfilePayload: Encodable {
     var user_id: String
     var bio: String?
     var neighborhood: String?
+    /// SNX-95: 'collector' or 'business' (client-writable on insert).
+    var accountType: String?
 
     enum CodingKeys: String, CodingKey {
         case username
@@ -20,6 +22,7 @@ struct UserProfilePayload: Encodable {
         case user_id = "user_id"
         case bio = "bio"
         case neighborhood = "neighborhood"
+        case accountType = "account_type"
     }
 }
 
@@ -34,6 +37,8 @@ struct ProfileUpdatePayload: Codable {
     var avatarUrl: String?
     var bio: String?
     var neighborhood: String?
+    /// SNX-95: 'collector' or 'business'; nil leaves it unchanged.
+    var accountType: String?
     var clearedFields: Set<CodingKeys> = []
 
     enum CodingKeys: String, CodingKey, Codable {
@@ -42,20 +47,24 @@ struct ProfileUpdatePayload: Codable {
         case avatarUrl  = "avatar_url"
         case bio
         case neighborhood
+        case accountType = "account_type"
     }
 
     init(username: String? = nil, displayName: String? = nil, avatarUrl: String? = nil,
-         bio: String? = nil, neighborhood: String? = nil, clearedFields: Set<CodingKeys> = []) {
+         bio: String? = nil, neighborhood: String? = nil, accountType: String? = nil,
+         clearedFields: Set<CodingKeys> = []) {
         self.username = username
         self.displayName = displayName
         self.avatarUrl = avatarUrl
         self.bio = bio
         self.neighborhood = neighborhood
+        self.accountType = accountType
         self.clearedFields = clearedFields
     }
 
     /// Builds a payload from an edit form: empty text clears the field.
-    static func fromForm(username: String, displayName: String, bio: String, neighborhood: String) -> ProfileUpdatePayload {
+    static func fromForm(username: String, displayName: String, bio: String, neighborhood: String,
+                         accountType: AccountType? = nil) -> ProfileUpdatePayload {
         func value(_ text: String, _ key: CodingKeys, into cleared: inout Set<CodingKeys>) -> String? {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             if trimmed.isEmpty { cleared.insert(key); return nil }
@@ -67,7 +76,8 @@ struct ProfileUpdatePayload: Codable {
         let neighborhoodValue = value(neighborhood, .neighborhood, into: &cleared)
         return ProfileUpdatePayload(
             username: username.trimmingCharacters(in: .whitespacesAndNewlines),
-            displayName: name, bio: bioValue, neighborhood: neighborhoodValue, clearedFields: cleared)
+            displayName: name, bio: bioValue, neighborhood: neighborhoodValue,
+            accountType: accountType?.rawValue, clearedFields: cleared)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -81,6 +91,7 @@ struct ProfileUpdatePayload: Codable {
         try put(avatarUrl, .avatarUrl)
         try put(bio, .bio)
         try put(neighborhood, .neighborhood)
+        try put(accountType, .accountType) // SNX-95
     }
 
     /// Decodes a queued offline update; an explicit `null` means "clear".
@@ -97,6 +108,7 @@ struct ProfileUpdatePayload: Codable {
         avatarUrl = try get(.avatarUrl)
         bio = try get(.bio)
         neighborhood = try get(.neighborhood)
+        accountType = try get(.accountType) // SNX-95
         clearedFields = cleared
     }
 }
@@ -840,7 +852,8 @@ extension SonexDBManager {
     
     /// Call this immediately after signUp succeeds.
     /// Creates the public profile row and provisions the default Unsorted crate atomically.
-    func createUserProfile(username: String, displayName: String? = nil, bio: String? = nil, neighborhood: String? = nil) async throws -> SonexUser {
+    func createUserProfile(username: String, displayName: String? = nil, bio: String? = nil, neighborhood: String? = nil,
+                           accountType: AccountType = .collector) async throws -> SonexUser {
         guard userID != nil else { throw SonexDBError.notAuthenticated }
         
         // If offline, queue the operation
@@ -848,7 +861,8 @@ extension SonexDBManager {
             throw SonexDBError.noNetworkConnection
         }
         
-        let payload = UserProfilePayload(username: username, displayName: displayName, user_id: userID!, bio: bio, neighborhood: neighborhood)
+        let payload = UserProfilePayload(username: username, displayName: displayName, user_id: userID!, bio: bio, neighborhood: neighborhood,
+                                         accountType: accountType.rawValue) // SNX-95
         
         let user: SonexUser = try await supabase
             .from("users")
@@ -903,6 +917,7 @@ extension SonexDBManager {
                 if let neighborhood = fields.neighborhood {
                     cachedProfile.neighborhood = neighborhood
                 }
+                if let accountType = fields.accountType { cachedProfile.accountType = accountType } // SNX-95
                 if fields.clearedFields.contains(.displayName) { cachedProfile.displayName = nil }
                 if fields.clearedFields.contains(.bio) { cachedProfile.bio = nil }
                 if fields.clearedFields.contains(.neighborhood) { cachedProfile.neighborhood = nil }
@@ -1089,7 +1104,9 @@ extension SonexDBManager {
         
         // Invalidate cache when a new crate is created
         await clearCratesCache()
-        notifyProfileStatsChanged()
+        // BUG-60: collectionDidChange (plus userStatsDidChange) so the crate
+        // lists reload, not only the profile counts.
+        notifyCollectionChanged()
         
         return newCrate
     }
@@ -1134,7 +1151,7 @@ extension SonexDBManager {
             
             // Invalidate cache when a crate is deleted
             await clearCratesCache()
-            notifyProfileStatsChanged()
+            notifyCollectionChanged() // BUG-60: crate lists reload too
             
             print("🗑️ [deleteCrate] Crate deletion completed successfully")
             
@@ -2492,34 +2509,6 @@ extension SonexDBManager {
     }
 
     // MARK: - Discover Posts
-    
-    /// The nearest active, unexpired posts to `location`, closest first (SNX-66).
-    ///
-    /// Tier limits are applied by the server (`nearby_discover_posts`) from the
-    /// caller's `is_signature`, not by the app: free users get up to 50 posts
-    /// within 10 km; Signature users up to 150 within 50 km, optionally
-    /// filtered by `types` (ignored for free users).
-    func fetchDiscoverPosts(near location: SonexShared.SonexLocation,
-                            types: [DiscoverPostType]? = nil) async throws -> [DiscoverPost] {
-        guard userID != nil else { throw SonexDBError.notAuthenticated }
-        guard isOnline else { return [] }
-
-        nonisolated struct NearbyParams: Encodable, Sendable {
-            let p_latitude: Double
-            let p_longitude: Double
-            let p_types: [String]?
-        }
-        return try await supabase
-            .rpc("nearby_discover_posts", params: NearbyParams(
-                p_latitude: location.latitude,
-                p_longitude: location.longitude,
-                p_types: types?.map(\.rawValue)))
-            .select(DiscoverPost.selectWithLocation)
-            .execute()
-            .value
-    }
-    
-    
     
     /// Creates a new Discover post. For crate drops, the user's For Sale crate
     /// is linked automatically. Exact locations of private types (crate drops,

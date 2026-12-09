@@ -12,6 +12,10 @@
 //  Privacy rules are unchanged (SNX-27): private types only show an exact
 //  address / map to the people the server shares it with.
 //
+//  SNX-95/97: a venue a business has claimed shows "Claimed by @username"
+//  linking to that profile. It's separate from the author rule (VIS-19):
+//  venues still never show who posted them.
+//
 //  🐞 BUG-51 (found Dec 1): the featured record and the linked crate were
 //  looked up in the *viewer's* crates, so someone else's Scouting post or
 //  Special Event showed "Unknown Record". Both are now read by id.
@@ -32,6 +36,8 @@ struct DiscoverPostDetailView: View {
 
     @State private var viewerId: String?
     @State private var author: SonexUser?
+    /// SNX-95: the business that claimed this venue, if any.
+    @State private var claimer: SonexUser?
     @State private var userRSVP: EventRSVP?
     @State private var goingCount = 0
     @State private var interestedCount = 0
@@ -52,6 +58,8 @@ struct DiscoverPostDetailView: View {
     @State private var actionError: String?
     @State private var now = Date()
     @State private var showingEdit = false
+    @State private var viewerIsBusiness = false
+    @State private var showingClaim = false
 
     init(post: DiscoverPost) {
         _post = State(initialValue: post)
@@ -77,6 +85,7 @@ struct DiscoverPostDetailView: View {
                         hero
                         VStack(alignment: .leading, spacing: 18) {
                             if showsAuthorLink { authorRow }
+                            if post.type.isPermanentVenue { venueClaimSection }
                             actionBar
                             if let text = post.description?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
                                 card(title: "About") {
@@ -150,6 +159,7 @@ struct DiscoverPostDetailView: View {
         }
         .sheet(item: $detailsRecord) { AlbumDetailsView(vinyl: $0) }
         // Your own post: edit it here (owner, Dec 1).
+        .sheet(isPresented: $showingClaim) { ClaimBusinessView(post: post) }
         .sheet(isPresented: $showingEdit) {
             // VIS-25: the full editor (the New Post sheet in edit mode).
             CreateDiscoverPostView(viewModel: nil, editing: post) {
@@ -313,6 +323,49 @@ struct DiscoverPostDetailView: View {
         .buttonStyle(.plain)
         .disabled(post.authorId == nil)
         .accessibilityHint("Opens their profile")
+    }
+
+    // MARK: - Venue claim (SNX-95/97)
+
+    @ViewBuilder
+    private var venueClaimSection: some View {
+        if let claimedBy = post.claimedBy {
+            // Same profile link as the author row.
+            NavigationLink(destination: UserDetailsView(userId: claimedBy)) {
+                HStack(spacing: 12) {
+                    AvatarView(user: claimer, size: 36)
+                    Text(claimer.map { "Claimed by @\($0.username)" } ?? "Claimed by the business")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.sonexMilk)
+                    Image(systemName: "checkmark.seal.fill")
+                        .foregroundStyle(tint)
+                        .accessibilityHidden(true)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
+                        .accessibilityHidden(true)
+                }
+                .padding(12)
+                .frame(minHeight: 44)
+                .background(Color.sonexMilk.opacity(0.06), in: RoundedRectangle(cornerRadius: 16))
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityHint("Opens their profile")
+        } else if viewerIsBusiness {
+            // SNX-97: Business accounts can claim an unclaimed venue.
+            Button { showingClaim = true } label: {
+                Label("Claim this venue", systemImage: "checkmark.seal")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.sonexMilk)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 44)
+                    .background(Color.sonexMilk.opacity(0.10), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Sends a claim to the Sonex team for review")
+        }
     }
 
     private var postedLine: String {
@@ -617,11 +670,17 @@ struct DiscoverPostDetailView: View {
 
     private func load() async {
         viewerId = try? await dbManager.getCurrentSonexUserId()
+        if post.type.isPermanentVenue, post.claimedBy == nil {
+            viewerIsBusiness = (try? await dbManager.fetchCurrentUser())?.isBusiness ?? false
+        }
         let authorId = post.type.showsAuthor ? post.authorId : nil
         async let recordTask: Void = loadLinkedRecord()
         async let crateTask: Void = loadLinkedCrate()
         async let rsvpTask: Void = loadRSVP()
         if let authorId { author = try? await dbManager.fetchUserById(authorId) }
+        if post.type.isPermanentVenue, let claimedBy = post.claimedBy {
+            claimer = try? await dbManager.fetchUserById(claimedBy)
+        }
         _ = await (recordTask, crateTask, rsvpTask)
         if post.type.isPermanentVenue {
             hasReportedClosed = await dbManager.hasReportedVenueClosed(postId: post.id)

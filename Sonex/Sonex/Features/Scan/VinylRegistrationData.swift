@@ -18,6 +18,10 @@ class VinylRegistrationData {
     
     // Owned vs Wishlist
     var isWishlist: Bool = false
+    /// Set by Album Details when a Wishlist album is being added to the
+    /// collection (SNX-64): the confirmation then can't restart the flow,
+    /// because Album Details needs `registeredVinyl` to finish the move.
+    var isWishlistMove = false
     
     // Album Info
     var title: String = ""
@@ -107,6 +111,7 @@ class VinylRegistrationData {
         nfcTagHash = nil
         tagAlreadyEncoded = false
         isWishlist = false
+        isWishlistMove = false
         title = ""
         artist = ""
         label = ""

@@ -187,7 +187,7 @@ struct MakeOfferView: View {
                     }
                 }
                 .frame(width: 72, height: 72)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
                 .shadow(color: .black.opacity(0.3), radius: 4, x: 0, y: 2)
 
                 VStack(alignment: .leading, spacing: 4) {

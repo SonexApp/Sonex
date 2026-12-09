@@ -374,6 +374,10 @@ private struct ActiveExchangeRow: View {
 
     private var subtitleText: String {
         let handle = "@\(counterparty?.username ?? "…")"
+        // SNX-99: the seller opened it, so it isn't "their offer" to you.
+        if exchange.isOpenSellerOffer {
+            return "\(handle) · \(exchange.sellerId == currentUserId ? "You offered to sell" : "Offer to sell")"
+        }
         guard exchange.isQuickSwap else { return handle }
         let total = QuickSwapCart.format(cents: QuickSwapCart.cents(exchange.offerAmt ?? 0))
         return "\(handle) · Quick Swap · \(total)"

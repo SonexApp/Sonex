@@ -41,6 +41,10 @@ struct ProfileTabView: View {
     @State private var isLoadingRSVPPosts = false
     /// A post or RSVP tapped on the profile: opens post details.
     @State private var selectedPost: DiscoverPost?
+    /// SNX-95 / SNX-97: Business accounts claim venues from the header.
+    @State private var showingClaimBusiness = false
+    /// Bumped to reload the claimed-venue chips.
+    @State private var claimedVenuesReload = 0
     
     /// Own avatar: tap to add, change or remove the profile photo (SNX-71).
     private var profilePhotoButton: some View {
@@ -128,6 +132,25 @@ struct ProfileTabView: View {
                                 .foregroundStyle(Color.sonexMilk.opacity(0.8))
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 16)
+                        }
+
+                        // SNX-95: a Business links its claimed venues and can claim one.
+                        if userProfile.isBusiness {
+                            ClaimedVenueLinks(userId: userProfile.id, reloadToken: claimedVenuesReload) { venue in
+                                selectedPost = venue
+                            }
+                            .padding(.top, 4)
+
+                            Button { showingClaimBusiness = true } label: {
+                                Label("Claim your venue", systemImage: "storefront")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Color.sonexAccent)
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
+                                    .overlay(Capsule().strokeBorder(Color.sonexAccent.opacity(0.6)))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Ask the Sonex team to link a venue on Discover to your profile")
                         }
                         
                         // User Stats
@@ -349,6 +372,9 @@ struct ProfileTabView: View {
         }
         .errorAlert($photoError)
         .sheet(isPresented: $showingMyCode) { MyCodeView() }
+        .sheet(isPresented: $showingClaimBusiness, onDismiss: { claimedVenuesReload += 1 }) {
+            ClaimBusinessView()
+        }
         .sheet(isPresented: $showProfileCreation) {
             ProfileCreationView {
                 showProfileCreation = false
@@ -515,6 +541,7 @@ struct ProfileTabView: View {
     @MainActor
     /// Stats plus posts and RSVPs, so expired ones drop off (owner, Nov 20).
     private func refreshProfileTab() async {
+        claimedVenuesReload += 1 // SNX-95: a claim may have been approved
         await loadUserStats()
         await loadUserDiscoverPosts()
         await loadUserRSVPPosts()
@@ -747,6 +774,10 @@ struct CratesOverlayView: View {
             }
         }
         .onAppear {
+            loadCrates()
+        }
+        // BUG-60: a crate created or deleted elsewhere shows up here at once.
+        .onReceive(NotificationCenter.default.publisher(for: .collectionDidChange)) { _ in
             loadCrates()
         }
     }
@@ -1715,6 +1746,8 @@ struct EditProfileView: View {
     @State private var displayName: String
     @State private var bio: String
     @State private var neighborhood: String
+    /// SNX-95: Collector or Business can be changed here too.
+    @State private var accountType: AccountType
     @State private var isLoading = false
     @State private var errorMessage: String?
     
@@ -1725,6 +1758,7 @@ struct EditProfileView: View {
         self._displayName = State(initialValue: userProfile.displayName ?? "")
         self._bio = State(initialValue: userProfile.bio ?? "")
         self._neighborhood = State(initialValue: userProfile.neighborhood ?? "")
+        self._accountType = State(initialValue: userProfile.accountTypeValue)
     }
     
     var body: some View {
@@ -1732,6 +1766,8 @@ struct EditProfileView: View {
             ZStack {
                 SonexBackdrop()
                 
+                // Scrolls now that it holds the account type too (SNX-95).
+                ScrollView {
                 VStack(spacing: 32) {
                     // Header
                     VStack(spacing: 16) {
@@ -1792,8 +1828,8 @@ struct EditProfileView: View {
                                 .lineLimit(3...6)
                                 .sonexFieldStyle()
                         }
-                        
-                        Spacer()
+
+                        AccountTypePicker(selection: $accountType)
                     }
                     .padding(.horizontal, 32)
                                         
@@ -1805,9 +1841,10 @@ struct EditProfileView: View {
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 32)
                     }
-                    
-                    Spacer()
                 }
+                .padding(.bottom, 32)
+                }
+                .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle("Edit Profile")
             .navigationBarTitleDisplayMode(.inline)
@@ -1848,7 +1885,8 @@ struct EditProfileView: View {
         do {
             // Emptied fields are cleared on the server, not ignored (BUG-03).
             try await dbManager.updateProfile(.fromForm(
-                username: username, displayName: displayName, bio: bio, neighborhood: neighborhood))
+                username: username, displayName: displayName, bio: bio, neighborhood: neighborhood,
+                accountType: accountType))
             onComplete()
         } catch {
             errorMessage = error.localizedDescription
@@ -1868,139 +1906,174 @@ struct ProfileCreationView: View {
     @State private var displayName = ""
     @State private var bio = ""
     @State private var neighborhood = ""
+    /// SNX-95: Collector unless they pick Business.
+    @State private var accountType: AccountType = .collector
     @State private var isLoading = false
     @State private var errorMessage: String?
+
+    /// BUG-59: Return walks the fields; Done closes the keyboard.
+    private enum Field: Hashable { case username, displayName, bio, neighborhood }
+    @FocusState private var focusedField: Field?
+    /// VIS-29: the header icon grows with Dynamic Type instead of a fixed 48 pt.
+    @ScaledMetric(relativeTo: .largeTitle) private var headerIconSize: CGFloat = 44
+
+    private var canCreate: Bool { !username.trim().isEmpty && !isLoading }
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ZStack {
                 SonexBackdrop()
                 
-                VStack(spacing: 32) {
-                    // Header
-                    VStack(spacing: 16) {
-                        Image(systemName: "person.crop.circle.badge.plus")
-                            .font(.system(size: 48))
-                            .foregroundStyle(Color.sonexAccent)
+                // BUG-59: everything scrolls, so Neighborhood is reachable
+                // with the keyboard up; dragging the form closes the keyboard.
+                ScrollView {
+                    VStack(spacing: 28) {
+                        header
+                        formFields
                         
-                        Text("Create your profile")
-                            .font(.title2)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(Color.sonexMilk)
-                        
-                        Text("Set up your Sonex profile to get started")
-                            .font(.body)
-                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 40)
-                    
-                    // Form Fields
-                    VStack(spacing: 16) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Username")
-                                .font(.headline)
-                                .foregroundStyle(Color.sonexMilk)
-                            
-                            TextField("Enter username", text: $username)
-                                .sonexFieldStyle()
-                                .textContentType(.username)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                            
-                            Text("This will be your unique identifier on Sonex")
-                                .font(.caption)
-                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
-                        }
-                        
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Display Name (Optional)")
-                                .font(.headline)
-                                .foregroundStyle(Color.sonexMilk)
-                            
-                            TextField("Enter display name", text: $displayName)
-                                .sonexFieldStyle()
-                                .textContentType(.name)
-                            
-                            Text("This is how others will see you")
-                                .font(.caption)
-                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
-                        }
-                        
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Bio (Optional)")
-                                .font(.headline)
-                                .foregroundStyle(Color.sonexMilk)
-                            
-                            TextField("Tell us about yourself", text: $bio, axis: .vertical)
-                                .lineLimit(3...6)
-                                .sonexFieldStyle()
-                            
-                            Text("Share something about yourself and your music taste")
-                                .font(.caption)
-                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
-                        }
-                        
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Neighborhood (Optional)")
-                                .font(.headline)
-                                .foregroundStyle(Color.sonexMilk)
-                            
-                            TextField("e.g. Bushwick", text: $neighborhood)
-                                .sonexFieldStyle()
-                                .textContentType(.sublocality)
-                                .onChange(of: neighborhood) { _, new in
-                                    if new.count > 60 { neighborhood = String(new.prefix(60)) }
-                                }
-                            
-                            Text("Shown on your profile. Never enter a street address.")
-                                .font(.caption)
-                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
+                        if let errorMessage {
+                            Text(errorMessage)
+                                .font(.callout)
+                                .foregroundStyle(Color.sonexError)
+                                .multilineTextAlignment(.center)
                         }
                     }
-                    .padding(.horizontal, 32)
-                    
-                    // Error Message
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(.caption)
-                            .foregroundStyle(Color.sonexError.opacity(0.8))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 32)
-                    }
-                    
-                    Spacer()
-                    
-                    // Create Profile Button
-                    Button {
-                        Task {
-                            await createProfile()
-                        }
-                    } label: {
-                        Group {
-                            if isLoading {
-                                ProgressView()
-                                    .tint(Color.sonexEspresso)
-                            } else {
-                                Text("Create Profile")
-                                    .font(.system(size: 16, weight: .semibold))
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .background(Color.sonexAccent)
-                        .foregroundStyle(Color.sonexEspresso)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                    .padding(.horizontal, 32)
-                    .padding(.bottom, 32)
-                    .disabled(username.trim().isEmpty || isLoading)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+                    .padding(.bottom, 24)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
+            // BUG-59: Create Profile stays pinned above the keyboard.
+            .safeAreaInset(edge: .bottom) { createButton }
             .navigationTitle("Profile Setup")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focusedField = nil }
+                        .fontWeight(.semibold)
+                }
+            }
         }
+    }
+
+    /// VIS-29: icon above the title, in the scrolling content (below the
+    /// navigation bar), so nothing overlaps at any text size.
+    private var header: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "person.crop.circle.badge.plus")
+                .font(.system(size: headerIconSize))
+                .foregroundStyle(Color.sonexAccent)
+                .accessibilityHidden(true)
+            
+            Text("Create your profile")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(Color.sonexMilk)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            
+            Text("Set up your Sonex profile to get started")
+                .font(.body)
+                .foregroundStyle(Color.sonexMilk.opacity(0.75))
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var formFields: some View {
+        VStack(spacing: 20) {
+            field("Username", note: "This will be your unique identifier on Sonex") {
+                TextField("Enter username", text: $username)
+                    .sonexFieldStyle()
+                    .textContentType(.username)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($focusedField, equals: .username)
+                    .submitLabel(.next)
+                    .onSubmit { focusedField = .displayName }
+            }
+            
+            field("Display Name (Optional)", note: "This is how others will see you") {
+                TextField("Enter display name", text: $displayName)
+                    .sonexFieldStyle()
+                    .textContentType(.name)
+                    .focused($focusedField, equals: .displayName)
+                    .submitLabel(.next)
+                    .onSubmit { focusedField = .bio }
+            }
+            
+            field("Bio (Optional)", note: "Share something about yourself and your music taste") {
+                TextField("Tell us about yourself", text: $bio, axis: .vertical)
+                    .lineLimit(3...6)
+                    .sonexFieldStyle()
+                    .focused($focusedField, equals: .bio)
+                    .submitLabel(.next)
+                    // BUG-59: a multi-line field takes Return as a new line;
+                    // here Return moves on to Neighborhood instead.
+                    .onChange(of: bio) { _, new in
+                        guard new.contains("\n") else { return }
+                        bio = new.replacingOccurrences(of: "\n", with: "")
+                        focusedField = .neighborhood
+                    }
+            }
+            
+            field("Neighborhood (Optional)", note: "Shown on your profile. Never enter a street address.") {
+                TextField("e.g. Bushwick", text: $neighborhood)
+                    .sonexFieldStyle()
+                    .textContentType(.sublocality)
+                    .focused($focusedField, equals: .neighborhood)
+                    .submitLabel(.done)
+                    .onSubmit { focusedField = nil }
+                    .onChange(of: neighborhood) { _, new in
+                        if new.count > 60 { neighborhood = String(new.prefix(60)) }
+                    }
+            }
+
+            AccountTypePicker(selection: $accountType)
+        }
+    }
+
+    private func field<Input: View>(_ title: String, note: String, @ViewBuilder input: () -> Input) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(Color.sonexMilk)
+            input()
+            Text(note)
+                .font(.caption)
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var createButton: some View {
+        Button {
+            focusedField = nil
+            Task { await createProfile() }
+        } label: {
+            Group {
+                if isLoading {
+                    ProgressView()
+                        .tint(Color.sonexEspresso)
+                } else {
+                    Text("Create Profile")
+                        .font(.headline)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 50)
+            .background(canCreate ? Color.sonexAccent : Color.sonexMilk.opacity(0.25))
+            .foregroundStyle(Color.sonexEspresso)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .disabled(!canCreate)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .background(Color.sonexEspresso.opacity(0.92))
     }
     
     private func createProfile() async {
@@ -2018,7 +2091,8 @@ struct ProfileCreationView: View {
                 username: trimmedUsername,
                 displayName: trimmedDisplayName,
                 bio: trimmedBio,
-                neighborhood: trimmedNeighborhood
+                neighborhood: trimmedNeighborhood,
+                accountType: accountType
             )
             
             // If bio or neighborhood is provided, update the profile to include them

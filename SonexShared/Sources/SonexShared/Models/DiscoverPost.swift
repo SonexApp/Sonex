@@ -25,6 +25,9 @@ public struct DiscoverPost: Codable, Identifiable, Equatable {
     /// server returns it only to the author (and, for a collection sale, once
     /// it starts); everyone else gets nil and a pin rounded to ~110 m (SNX-27).
     public let privateLocation: PrivateLocation?
+    /// Venue posts only: the Business account whose claim the team approved
+    /// (SNX-97). Set by the server; the post itself stays team-owned.
+    public let claimedBy: String?
 
     public struct PrivateLocation: Codable, Equatable {
         public let address: String?
@@ -44,6 +47,7 @@ public struct DiscoverPost: Codable, Identifiable, Equatable {
         case createdAt = "created_at"
         case crateId = "crate_id"
         case recordId = "record_id"
+        case claimedBy = "claimed_by"
     }
 }
 

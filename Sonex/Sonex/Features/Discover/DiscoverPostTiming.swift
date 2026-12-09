@@ -27,6 +27,12 @@ extension DiscoverPost {
         return nil
     }
 
+    /// An event that has started and not ended (list row, VIS-35 map glow).
+    func isLive(at now: Date = Date()) -> Bool {
+        guard let start = startDate, start <= now else { return false }
+        return !isExpired(at: now)
+    }
+
     /// SF Symbol for `timingLabel`.
     var timingIcon: String { startDate != nil ? "calendar" : "clock" }
 

@@ -308,9 +308,9 @@ private struct CoverOptionCell: View {
                 }
                 .frame(maxWidth: .infinity)
                 .aspectRatio(1, contentMode: .fit)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
                 .overlay(
-                    RoundedRectangle(cornerRadius: 8)
+                    RoundedRectangle(cornerRadius: CoverStyle.cornerRadius)
                         .strokeBorder(
                             isSelected ? Color.sonexAccent : Color.sonexMilk.opacity(0.15),
                             lineWidth: isSelected ? 3 : 1

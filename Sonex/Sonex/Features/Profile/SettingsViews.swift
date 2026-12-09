@@ -3,7 +3,7 @@
 //  Sonex
 //
 //  Settings: the sign-in email (read-only), legal links and support (REQ-26 / REQ-27), blocked users
-//  (SNX-29), sign out, and account deletion (SNX-31).
+//  (SNX-29), tips (SNX-96), Admin for the Sonex team (SNX-106), sign out, and account deletion (SNX-31).
 //
 
 import SwiftUI
@@ -13,6 +13,11 @@ struct SettingsMenuView: View {
     let onSignOut: () -> Void
 
     @Environment(\.openURL) private var openURL
+    /// SNX-106: shows the Admin row; the server checks `is_admin` on every admin call.
+    @State private var isAdmin = false
+    /// SNX-96: which tab tours have been seen (reset by "Show tips again").
+    @AppStorage(OnboardingStorage.seenTabsKey) private var seenTabs = ""
+    @State private var showingTipsReset = false
 
     var body: some View {
         NavigationStack {
@@ -37,6 +42,17 @@ struct SettingsMenuView: View {
                         } label: {
                             SettingsRowLabel(icon: "nosign", title: "Blocked Users", tint: Color.sonexWarning, external: false)
                         }
+                        SettingsRow(icon: "lightbulb.fill", title: "Show tips again", tint: .sonexAccent, external: false) {
+                            seenTabs = ""
+                            showingTipsReset = true
+                        }
+                        if isAdmin {
+                            NavigationLink {
+                                AdminView()
+                            } label: {
+                                SettingsRowLabel(icon: "shield.lefthalf.filled", title: "Admin", tint: .sonexInfo, external: false)
+                            }
+                        }
 
                         Divider().background(Color.sonexMilk.opacity(0.1)).padding(.vertical, 8)
 
@@ -55,6 +71,12 @@ struct SettingsMenuView: View {
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbarColorScheme(.dark, for: .navigationBar)
+            .task { isAdmin = (try? await SonexDBManager.shared.fetchCurrentUser())?.isAdminUser ?? false }
+            .alert("Tips are back", isPresented: $showingTipsReset) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Each tab shows its tips again the next time you open it.")
+            }
         }
     }
 

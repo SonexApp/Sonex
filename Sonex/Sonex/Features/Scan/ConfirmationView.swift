@@ -4,6 +4,9 @@
 //
 //  Created by Assistant on 4/14/26.
 //
+//  VIS-31: one summary card after a record is added (collection or Wishlist),
+//  then Done / Add another record / View in Crates.
+//
 
 import SwiftUI
 import SonexShared
@@ -14,405 +17,281 @@ struct ConfirmationView: View {
     @State private var nfcManager = NFCManager()
     @State private var isLoading = true
     @State private var errorMessage: String?
-    @State private var isConfirming = false
-    @State private var hasTagHash = false
-    @State private var crateName: String = "Unsorted"
+    @State private var isWritingTag = false
+    @State private var tagWritten = false
     @Environment(\.dismiss) private var dismiss
-    
+    @Environment(TabRouter.self) private var router: TabRouter?
+
     let onComplete: (VinylEntry) -> Void
-    
+
     var body: some View {
         ZStack {
             SonexBackdrop()
-            
+
             if isLoading {
-                loadingView
+                ProgressView("Fetching your record…")
+                    .tint(.sonexAccent)
+                    .foregroundStyle(Color.sonexMilk.opacity(0.8))
             } else if let vinyl = registrationData.registeredVinyl {
-                confirmationContent(for: vinyl)
+                content(for: vinyl)
             } else {
-                // No album associated with this tag hash
                 noAlbumView
             }
         }
-        .task {
-            await loadRegisteredVinyl()
-        }
+        .task { await loadRegisteredVinyl() }
     }
-    
-    @ViewBuilder
-    private var loadingView: some View {
-        VStack(spacing: 24) {
-            ProgressView()
-                .progressViewStyle(CircularProgressViewStyle(tint: .sonexAccent))
-                .scaleEffect(1.5)
-            
-            Text("Fetching your registered vinyl...")
-                .font(.subheadline)
-                .foregroundStyle(Color.sonexMilk.opacity(0.7))
-        }
+
+    // MARK: State
+
+    /// Wishlist adds never carry a tag (BUG-48).
+    private var hasTag: Bool {
+        !registrationData.isWishlist && registrationData.registeredVinyl?.nfcTagHash != nil
     }
-    
-    @ViewBuilder
-    private func confirmationContent(for vinyl: VinylEntry) -> some View {
+
+    /// The tag still needs the record's link written to it.
+    private var needsTagWrite: Bool {
+        hasTag && !registrationData.tagAlreadyEncoded && !tagWritten
+    }
+
+    private var destination: String {
+        // BUG-48: the destination is known from the flow, never assumed.
+        registrationData.isWishlist ? "Wishlist" : "Unsorted"
+    }
+
+    // MARK: Layout
+
+    private func content(for vinyl: VinylEntry) -> some View {
         ScrollView {
-            VStack(spacing: 24) {
-                if registrationData.isWishlist {
-                    Label("Added to your Wishlist", systemImage: "heart.fill")
-                        .font(.headline)
-                        .foregroundStyle(Color.sonexAccent)
+            VStack(spacing: 20) {
+                Label(registrationData.isWishlist ? "Added to your Wishlist" : "Added to your collection",
+                      systemImage: registrationData.isWishlist ? "heart.fill" : "checkmark.circle.fill")
+                    .font(.headline)
+                    .foregroundStyle(Color.sonexAccent)
+                    .accessibilityAddTraits(.isHeader)
+
+                summaryCard(for: vinyl)
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(Color.sonexError)
+                        .multilineTextAlignment(.center)
                 }
-                albumArtworkSection(for: vinyl)
-                albumInfoSection(for: vinyl)
-                detailsSection(for: vinyl)
-                settingsSection(for: vinyl)
-                confirmButton
             }
             .padding()
         }
+        .safeAreaInset(edge: .bottom) { actions(for: vinyl) }
     }
-    
-    @ViewBuilder
-    private func albumArtworkSection(for vinyl: VinylEntry) -> some View {
-        VStack(spacing: 16) {
-            AsyncImage(url: URL(string: vinyl.coverArtUrl ?? "")) { image in
-                image
-                    .resizable()
-                    .aspectRatio(contentMode: .fill)
-            } placeholder: {
-                RoundedRectangle(cornerRadius: 12)
-                    .fill(Color.sonexSurfaceElevated.opacity(0.3))
-                    .overlay {
-                        Image(systemName: "music.note")
-                            .font(.system(size: 40))
-                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
-                    }
-            }
-            .frame(width: 200, height: 200)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-            
-            VStack(spacing: 4) {
-                HStack(spacing: 8) {
-                    Text(vinyl.title)
-                        .font(.title2)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(Color.sonexMilk)
-                    
-                    if vinyl.releaseEdition != .standard {
-                        Text("NM/NM")
-                            .font(.caption)
-                            .fontWeight(.medium)
-                            .foregroundStyle(Color.sonexEspresso)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 2)
-                            .background(Color.sonexAccent)
-                            .clipShape(RoundedRectangle(cornerRadius: 4))
-                    }
-                }
-                
-                Text(vinyl.artist)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.sonexAccent)
-            }
-        }
-    }
-    
-    @ViewBuilder
-    private func detailsSection(for vinyl: VinylEntry) -> some View {
-        VStack(spacing: 0) {
-            
-            if let pressing = vinyl.pressing, !pressing.isEmpty,
-               let matrixCode = vinyl.matrixCode, !matrixCode.isEmpty,
-               let catalogNumber = vinyl.catalogNumber, !catalogNumber.isEmpty
-            {
-                sectionHeader("DETAILS")
-                VStack(spacing: 0){
-                    detailRow(title: "PRESSING", value: pressing)
-                    detailRow(title: "MATRIX CODE", value: matrixCode)
-                    detailRow(title: "CATALOG NUMBER", value: catalogNumber)
-                    detailRow(title: "MATRIX / RUNOUT", value: "\(matrixCode)", isLast: true)
-                }
-                .background(Color.sonexMilk.opacity(0.1))
-                .clipShape(RoundedRectangle(cornerRadius: 8))
-            }
-        }
-    }
-    
-    @ViewBuilder
-    private func albumInfoSection(for vinyl: VinylEntry) -> some View {
-        HStack(spacing: 8) {
-            if let label = vinyl.label, !label.isEmpty {
-                Text("\(label)")
-                    .font(.caption)
-                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
-                
-            if let year = vinyl.year {
-                HStack(spacing: 16) {
-                    Text(String(year)) // not "2,021" (BUG-37)
-                        .font(.caption)
-                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
-            }
-            
-            
-                    
-                    Text("Electronic, Hip Hop, Funk/Soul")
-                        .font(.caption)
-                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
-                }
-            }
-        }
-    }
-    
-    @ViewBuilder
-    private func settingsSection(for vinyl: VinylEntry) -> some View {
-        VStack(spacing: 0) {
-            sectionHeader("SETTINGS")
-            
-            VStack(spacing: 0) {
-                settingsRow(title: "STORED IN", value: crateName, action: {})
 
-                if !registrationData.isWishlist {
-                HStack {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text("LISTING")
-                            .font(.caption2)
-                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
-                        Text(vinyl.forSale ? "Listed" : "Not Listed")
-                            .font(.caption)
-                            .fontWeight(.medium)
-                            .foregroundStyle(Color.sonexMilk)
-                    }
-                    
-                    Spacer()
-                    
-                    if vinyl.forSale, let askingPrice = vinyl.askingPrice {
-                        Text("$\(Int(askingPrice))")
-                            .font(.subheadline)
-                            .fontWeight(.bold)
-                            .foregroundStyle(Color.sonexAccent)
-                            .padding(.horizontal, 12)
-                            .padding(.vertical, 6)
-                            .background(Color.sonexAccent.opacity(0.2))
-                            .clipShape(RoundedRectangle(cornerRadius: 6))
-                    }
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 12)
-                .background(Color.sonexMilk.opacity(0.1))
-                }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: 8))
-        }
-    }
-    
-    @ViewBuilder
-    private func sectionHeader(_ title: String) -> some View {
-        HStack {
-            Rectangle()
-                .fill(Color.sonexMilk.opacity(0.3))
-                .frame(height: 1)
-            
-            Text(title)
-                .font(.caption2)
-                .fontWeight(.medium)
-                .foregroundStyle(Color.sonexMilk.opacity(0.6))
-                .padding(.horizontal, 12)
-            
-            Rectangle()
-                .fill(Color.sonexMilk.opacity(0.3))
-                .frame(height: 1)
-        }
-        .padding(.bottom, 8)
-    }
-    
-    @ViewBuilder
-    private func detailRow(title: String, value: String, isLast: Bool = false) -> some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.caption2)
-                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
-                    Text(value)
-                        .font(.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(Color.sonexMilk)
-                }
-                Spacer()
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-            
-            if !isLast {
-                Divider()
-                    .background(Color.sonexMilk.opacity(0.2))
-                    .padding(.horizontal, 16)
-            }
-        }
-    }
-    
-    @ViewBuilder
-    private func settingsRow(title: String, value: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            HStack {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(.caption2)
-                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
-                    Text(value)
-                        .font(.caption)
-                        .fontWeight(.medium)
-                        .foregroundStyle(Color.sonexMilk)
-                }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption)
-                    .foregroundStyle(Color.sonexAccent)
-            }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
-        }
-        .background(Color.sonexMilk.opacity(0.1))
-    }
-    
-    @ViewBuilder
-    private var confirmButton: some View {
-        Button(action: {
-            confirmRegistration()
-        }) {
-            HStack {
-                if isConfirming {
-                    ProgressView()
-                        .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
-                        .scaleEffect(0.8)
-                } else {
-                    Text(hasTagHash && !registrationData.tagAlreadyEncoded ? "Write Spin Tag" : "Done")
-                        .fontWeight(.semibold)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 50)
-            .foregroundStyle(Color.sonexMilk)
-            .background(hasTagHash ? Color.sonexError : Color.sonexAccent)
-            .clipShape(RoundedRectangle(cornerRadius: 12))
-        }
-        .disabled(isConfirming)
-        .padding(.horizontal)
-    }
-    
-    @ViewBuilder
-    private var errorView: some View {
+    private func summaryCard(for vinyl: VinylEntry) -> some View {
         VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.triangle")
-                .font(.system(size: 48))
-                .foregroundStyle(Color.sonexError)
-            
-            Text("Failed to load vinyl entry")
+            cover(for: vinyl)
+                .frame(maxWidth: 220)
+
+            VStack(spacing: 4) {
+                Text(vinyl.title)
+                    .font(.title2.weight(.bold))
+                    .foregroundStyle(Color.sonexMilk)
+                Text(vinyl.artist)
+                    .font(.headline)
+                    .foregroundStyle(Color.sonexAccent)
+                if let releaseLine = releaseLine(for: vinyl) {
+                    Text(releaseLine)
+                        .font(.subheadline)
+                        .foregroundStyle(Color.sonexMilk.opacity(0.75))
+                }
+            }
+            .multilineTextAlignment(.center)
+
+            Divider().overlay(Color.sonexMilk.opacity(0.15))
+
+            VStack(spacing: 10) {
+                factRow("Crate", value: destination, icon: registrationData.isWishlist ? "heart" : "square.stack.3d.up")
+                if !registrationData.isWishlist {
+                    if let grades = gradeLine(for: vinyl) {
+                        factRow("Grade", value: grades, icon: "star")
+                    }
+                    if vinyl.forSale, let price = vinyl.askingPrice {
+                        factRow("Listed at", value: price.formatted(.currency(code: "USD")), icon: "tag")
+                    }
+                }
+                if let tagState {
+                    factRow("Spin Tag", value: tagState, icon: "wave.3.right")
+                }
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity)
+        .background(Color.sonexSurface.opacity(0.85), in: RoundedRectangle(cornerRadius: 20))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(Color.sonexMilk.opacity(0.08)))
+    }
+
+    /// The saved cover, or (SNX-100) the record's generated sleeve when it
+    /// couldn't be uploaded yet: the same art it will get once online.
+    @ViewBuilder
+    private func cover(for vinyl: VinylEntry) -> some View {
+        let generated = GeneratedSleeveArt(title: vinyl.title, artist: vinyl.artist, recordId: vinyl.id)
+        Color.clear
+            .aspectRatio(1, contentMode: .fit)
+            .overlay {
+                if let url = vinyl.coverArtUrl, !url.isEmpty {
+                    CachedAsyncImageView(url: url) { generated }
+                        .scaledToFill()
+                } else {
+                    generated
+                }
+            }
+            .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
+            .shadow(color: .black.opacity(0.45), radius: 8, y: 4)
+            .accessibilityHidden(true) // title and artist are read just below
+    }
+
+    private func factRow(_ title: String, value: String, icon: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon)
+                .foregroundStyle(Color.sonexAccent)
+                .frame(width: 24)
+                .accessibilityHidden(true)
+            Text(title)
+                .foregroundStyle(Color.sonexMilk.opacity(0.75))
+            Spacer(minLength: 8)
+            Text(value)
+                .fontWeight(.semibold)
+                .foregroundStyle(Color.sonexMilk)
+                .multilineTextAlignment(.trailing)
+        }
+        .font(.subheadline)
+        .accessibilityElement(children: .combine)
+    }
+
+    // MARK: Actions
+
+    private func actions(for vinyl: VinylEntry) -> some View {
+        VStack(spacing: 10) {
+            Button {
+                if needsTagWrite { writeTag(for: vinyl) } else { onComplete(vinyl) }
+            } label: {
+                Group {
+                    if isWritingTag {
+                        ProgressView().tint(Color.sonexEspresso)
+                    } else {
+                        Text(needsTagWrite ? "Write Spin Tag" : "Done").fontWeight(.semibold)
+                    }
+                }
+                .frame(maxWidth: .infinity, minHeight: 50)
+                .foregroundStyle(Color.sonexEspresso)
+                .background(Color.sonexAccent, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .disabled(isWritingTag)
+
+            // A tag waiting for its link is written (or the flow cancelled) first.
+            if !needsTagWrite {
+                // In the wishlist → collection move (SNX-64), the caller needs
+                // this record to finish the move, so the flow isn't restarted.
+                if !registrationData.isWishlistMove {
+                    Button("Add another record") { registrationData.reset() }
+                        .buttonStyle(SecondaryActionStyle())
+                }
+                if !registrationData.isWishlist, !registrationData.isWishlistMove, let router {
+                    Button("View in Crates") {
+                        router.navigate(to: .collection)
+                        onComplete(vinyl)
+                    }
+                    .buttonStyle(SecondaryActionStyle())
+                }
+            }
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 12)
+        .background(Color.sonexBackground.opacity(0.9))
+    }
+
+    private struct SecondaryActionStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.sonexMilk)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(Color.black.opacity(configuration.isPressed ? 0.6 : 0.4), in: RoundedRectangle(cornerRadius: 12))
+                .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.sonexMilk.opacity(0.6), lineWidth: 1))
+        }
+    }
+
+    // MARK: Text
+
+    /// "1991 · Wild Bunch", whichever parts are known.
+    private func releaseLine(for vinyl: VinylEntry) -> String? {
+        let parts = [vinyl.year.map { String($0) }, vinyl.label] // not "1,991" (BUG-37)
+            .compactMap { $0?.trimmingCharacters(in: .whitespaces) }
+            .filter { !$0.isEmpty }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private func gradeLine(for vinyl: VinylEntry) -> String? {
+        let parts = [vinyl.mediaGrade.map { "Media \($0.rawValue)" },
+                     vinyl.sleeveGrade.map { "Sleeve \($0.rawValue)" }].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    private var tagState: String? {
+        guard hasTag else { return nil }
+        if tagWritten { return "Written" }
+        return registrationData.tagAlreadyEncoded ? "Linked" : "Ready to write"
+    }
+
+    // MARK: No record
+
+    private var noAlbumView: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "vinyl.circle")
+                .font(.largeTitle)
+                .foregroundStyle(Color.sonexAccent)
+                .accessibilityHidden(true)
+            Text("No Album Found")
                 .font(.headline)
                 .foregroundStyle(Color.sonexMilk)
-            
-            if let error = errorMessage {
-                Text(error)
-                    .font(.subheadline)
-                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
-                    .multilineTextAlignment(.center)
-            }
-            
-            Button("Try Again") {
-                Task {
-                    await loadRegisteredVinyl()
-                }
-            }
-            .buttonStyle(.bordered)
-            .tint(.sonexAccent)
+            Text(errorMessage ?? "This NFC tag is not associated with any album in your collection.")
+                .font(.subheadline)
+                .foregroundStyle(Color.sonexMilk.opacity(0.75))
+                .multilineTextAlignment(.center)
+            Button("Close") { dismiss() }
+                .buttonStyle(SecondaryActionStyle())
         }
         .padding()
     }
-    
-    @ViewBuilder
-    private var noAlbumView: some View {
-        VStack(spacing: 24) {
-            Image(systemName: "vinyl.circle")
-                .font(.system(size: 48))
-                .foregroundStyle(Color.sonexAccent)
-            
-            VStack(spacing: 8) {
-                Text("No Album Found")
-                    .font(.headline)
-                    .foregroundStyle(Color.sonexMilk)
-                
-                Text("This NFC tag is not associated with any album in your collection.")
-                    .font(.subheadline)
-                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
-                    .multilineTextAlignment(.center)
-            }
-            
-            confirmButton
-        }
-        .padding()
-    }
-    
-    private func loadRegisteredVinyl() async {
-        isLoading = true
-        errorMessage = nil
-        // BUG-48: the destination is known from the flow, never assumed.
-        crateName = registrationData.isWishlist ? "Wishlist" : "Unsorted"
 
-        // The record PricingView just saved. Wishlist adds and records added
-        // without a tag have nothing to look up or write.
-        if let vinyl = registrationData.registeredVinyl {
-            hasTagHash = !registrationData.isWishlist && vinyl.nfcTagHash != nil
+    // MARK: Data
+
+    private func loadRegisteredVinyl() async {
+        // The record PricingView just saved.
+        guard registrationData.registeredVinyl == nil else {
             isLoading = false
             return
         }
-
+        isLoading = true
+        errorMessage = nil
         do {
-            guard let tagHash = registrationData.nfcTagHash else {
-                throw NSError(domain: "ConfirmationView", code: 1, userInfo: [NSLocalizedDescriptionKey: "No NFC tag hash found"])
+            if let tagHash = registrationData.nfcTagHash {
+                registrationData.registeredVinyl = try await dbManager.checkNFCTagRegistration(tagHash: tagHash)
             }
-            let vinyl = try await dbManager.checkNFCTagRegistration(tagHash: tagHash)
-            registrationData.registeredVinyl = vinyl
-            hasTagHash = vinyl != nil
         } catch {
             errorMessage = error.localizedDescription
-            hasTagHash = false
         }
         isLoading = false
     }
 
-    private func confirmRegistration() {
-        // Nothing to write (wishlist, or no tag): finish the flow.
-        if !hasTagHash {
-            if let vinyl = registrationData.registeredVinyl { onComplete(vinyl) } else { dismiss() }
-            return
-        }
-        
-        guard let vinyl = registrationData.registeredVinyl,
-              let tagHash = vinyl.nfcTagHash else { return }
-        
-        // A pre-encoded tag already holds its link (it may be locked).
-        if registrationData.tagAlreadyEncoded {
-            onComplete(vinyl)
-            return
-        }
-
-        isConfirming = true
-
+    private func writeTag(for vinyl: VinylEntry) {
+        guard let tagHash = vinyl.nfcTagHash else { return }
+        isWritingTag = true
+        errorMessage = nil
         Task {
             do {
-                // Write the Sonex URL to the NFC tag
-                let sonexURL = SpinTag.url(for: tagHash)
-                try await nfcManager.writeURL(sonexURL, to: tagHash)
-                
-                await MainActor.run {
-                    isConfirming = false
-                    onComplete(vinyl)
-                }
+                try await nfcManager.writeURL(SpinTag.url(for: tagHash), to: tagHash)
+                tagWritten = true
             } catch {
-                await MainActor.run {
-                    errorMessage = "Failed to write URL to NFC tag: \(error.localizedDescription)"
-                    isConfirming = false
-                }
+                errorMessage = "Couldn't write the Spin Tag: \(error.localizedDescription)"
             }
+            isWritingTag = false
         }
     }
 }

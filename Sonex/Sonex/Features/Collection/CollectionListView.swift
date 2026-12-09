@@ -582,6 +582,8 @@ struct AddCrateSheet: View {
                         .cornerRadius(12)
                     }
                     .disabled(crateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isCreating)
+                    // SNX-94: no crates until the profile exists.
+                    .requiresProfileSetup()
                     .padding(.horizontal)
                 }
                 .padding(.vertical)

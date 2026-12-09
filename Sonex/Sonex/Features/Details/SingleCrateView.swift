@@ -30,22 +30,25 @@ enum CrateStack {
 
 private enum ViewMode: CaseIterable {
     case stack         // Default card stack view
-    case grid          // Grid selection mode
+    case spines        // Records on a shelf, spine out (SNX-101)
     case scatter       // Covers spread across the screen (Nov 21)
+    case grid          // Grid selection mode
 
     var icon: String {
         switch self {
         case .stack:   return "square.stack"
-        case .grid:    return "checkmark.circle"
+        case .spines:  return "books.vertical"
         case .scatter: return "rectangle.on.rectangle.angled"
+        case .grid:    return "checkmark.circle"
         }
     }
 
     var label: String {
         switch self {
         case .stack:   return "Stack"
-        case .grid:    return "Select"
+        case .spines:  return "Spines"
         case .scatter: return "Scatter"
+        case .grid:    return "Select"
         }
     }
 }
@@ -70,6 +73,8 @@ struct SingleCrateView: View {
 
     @State private var flipPhase: FlipPhase = .idle
     @State private var dragOffset: CGFloat = 0
+    /// VIS-33: sideways drag, only used to tilt the front sleeve.
+    @State private var dragSideways: CGFloat = 0
     @State private var isDragging = false
     @State private var animatingCardOffset: CGFloat = 0
     @State private var animatingCardScale: CGFloat = 1.0
@@ -98,6 +103,7 @@ struct SingleCrateView: View {
 
     @State private var dbManager = SonexDBManager.shared
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Drag threshold to trigger a flip
     private let dragThreshold: CGFloat = 80
@@ -119,26 +125,38 @@ struct SingleCrateView: View {
             .navigationTitle(crate.name)
             .navigationBarTitleDisplayMode(viewMode == .stack ? .large : .inline)
             .toolbar {
-                if !vinylEntries.isEmpty || (viewMode == .stack && !isProtectedCrate) {
+                if viewMode == .stack && !isProtectedCrate {
                     ToolbarItem(placement: .navigationBarTrailing) {
-                        toolbarContent
+                        Button {
+                            showingSettings = true
+                        } label: {
+                            Image(systemName: "ellipsis.circle")
+                                .foregroundStyle(Color.sonexMilk)
+                        }
+                        .accessibilityLabel("Crate settings")
                     }
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                if viewMode == .grid && !selectedVinyls.isEmpty {
-                    Button("Move \(selectedVinyls.count) record\(selectedVinyls.count == 1 ? "" : "s")") {
-                        showingCrateSelection = true
+            // VIS-32: the layout switcher sits at the bottom centre, in thumb
+            // reach (the dock is hidden on this screen), with Move above it.
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if !isLoading && !vinylEntries.isEmpty {
+                    VStack(spacing: 12) {
+                        if viewMode == .grid && !selectedVinyls.isEmpty {
+                            Button("Move \(selectedVinyls.count) record\(selectedVinyls.count == 1 ? "" : "s")") {
+                                showingCrateSelection = true
+                            }
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(Color.sonexEspresso)
+                            .frame(maxWidth: .infinity, minHeight: 50)
+                            .background(Color.sonexAccent, in: RoundedRectangle(cornerRadius: 12))
+                            .padding(.horizontal, 24)
+                        }
+                        CrateLayoutSwitcher(modes: availableModes,
+                                            selection: Binding(get: { viewMode }, set: { setViewMode($0) }))
                     }
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(Color.sonexEspresso)
-                    .frame(maxWidth: .infinity)
-                    .padding()
-                    .background(Color.sonexAccent)
-                    .cornerRadius(12)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 24)
-                    .background(Color.sonexEspresso.opacity(0.8))
+                    .padding(.top, 8)
+                    .padding(.bottom, 8)
                 }
             }
         }
@@ -205,39 +223,13 @@ struct SingleCrateView: View {
         }
     }
     
-    @ViewBuilder
-    private var toolbarContent: some View {
-        HStack(spacing: 12) {
-            if viewMode == .stack && !isProtectedCrate {
-                Button {
-                    showingSettings = true
-                } label: {
-                    Image(systemName: "ellipsis.circle")
-                        .foregroundStyle(Color.sonexMilk)
-                }
-            }
-            
-            if !vinylEntries.isEmpty {
-                Picker("View", selection: Binding(get: { viewMode }, set: { setViewMode($0) })) {
-                    ForEach(availableModes, id: \.self) { mode in
-                        Image(systemName: mode.icon)
-                            .accessibilityLabel(mode.label)
-                            .tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-                .frame(width: CGFloat(availableModes.count) * 44)
-            }
-        }
-    }
-    
     private var shouldShowSelectButton: Bool {
         crate.name != "For Sale" && crate.name != "Wishlist"
     }
 
     /// For Sale and Wishlist records can't be moved, so they have no Select.
     private var availableModes: [ViewMode] {
-        shouldShowSelectButton ? ViewMode.allCases : [.stack, .scatter]
+        shouldShowSelectButton ? ViewMode.allCases : ViewMode.allCases.filter { $0 != .grid }
     }
 
     // MARK: - Main content
@@ -249,6 +241,12 @@ struct SingleCrateView: View {
         Group {
             switch viewMode {
             case .stack:   stackView
+            case .spines:
+                CrateSpinesView(entries: vinylEntries, images: preloadedImages,
+                                isWishlistCrate: isWishlistCrate, coverSpace: coverSpace) { vinyl in
+                    selectedVinyl = vinyl
+                    showingAlbumDetails = true
+                }
             case .grid:    gridView
             case .scatter: scatterView
             }
@@ -352,7 +350,7 @@ struct SingleCrateView: View {
                     }
                     .padding(.horizontal, 24)
                     .padding(.top, 20)
-                    .padding(.bottom, 480) // Extra padding for bottom button
+                    .padding(.bottom, 24)
                 }
             }
         }
@@ -457,11 +455,13 @@ struct SingleCrateView: View {
                     let pushed = scatterOffsets[vinyl.id] ?? .zero
                     let live = scatterDrag?.id == vinyl.id ? scatterDrag!.offset : .zero
 
-                    cardFace(vinyl: vinyl, isInteractive: true, stickerSize: max(18, layout.side / 5))
+                    // VIS-33: thin sleeves here; the pile is big, so a small shadow.
+                    SleeveView(depth: 3, shadowRadius: 5) {
+                        cardFace(vinyl: vinyl, isInteractive: true, stickerSize: max(18, layout.side / 5))
+                    }
                         .frame(width: layout.side, height: layout.side)
                         .matchedGeometryEffect(id: vinyl.id, in: coverSpace)
                         .rotationEffect(.degrees(spot.rotation))
-                        .shadow(color: .black.opacity(0.45), radius: 6, x: 0, y: 4)
                         .scaleEffect(scatterDrag?.id == vinyl.id ? 1.08 : 1)
                         .position(x: spot.center.x + pushed.width + live.width,
                                   y: spot.center.y + pushed.height + live.height)
@@ -515,18 +515,23 @@ struct SingleCrateView: View {
 
     @ViewBuilder
     private func backCard(depth: Int) -> some View {
-        let scale = 1.0 - CGFloat(depth) * CrateStack.scaleStep
-        // Alternate tilt: odd depths lean right, even left
-//        let tiltDeg = (depth % 2 == 0 ? 1.0 : -1.0) * Double(depth) * CrateStack.tiltStep
-        let tiltDeg = 0.0
-        let yOff = -CGFloat(depth) * CrateStack.peekOffset
+        // Records deeper than the visible peek wait, hidden, behind the last
+        // visible one (they used to keep shrinking past zero scale in big
+        // crates). They stay in the view so every cover can still fly
+        // between layouts.
+        let isVisible = depth <= CrateStack.visibleBackCount
+        let level = min(depth, CrateStack.visibleBackCount)
+        let scale = 1.0 - CGFloat(level) * CrateStack.scaleStep
+        let yOff = -CGFloat(level) * CrateStack.peekOffset
 
-        cardFace(vinyl: vinylEntries[depth], isInteractive: false)
+        SleeveView(shadowRadius: isVisible ? 6 : 0) {
+            cardFace(vinyl: vinylEntries[depth], isInteractive: false)
+        }
             .frame(width: CrateStack.cardSize, height: CrateStack.cardSize)
             .matchedGeometryEffect(id: vinylEntries[depth].id, in: coverSpace)
             .scaleEffect(scale)
-            .rotationEffect(.degrees(tiltDeg))
             .offset(y: yOff)
+            .opacity(isVisible ? 1 : 0)
             .zIndex(Double(-depth))
     }
 
@@ -557,14 +562,20 @@ struct SingleCrateView: View {
             }
         }()
 
+        // VIS-33: the sleeve leans with the drag (none with Reduce Motion).
+        let tilt: (x: Double, y: Double) = (isDragging && !reduceMotion)
+            ? (x: -Double(min(dragOffset / 8, 18)), y: Double(max(-14, min(14, dragSideways / 10))))
+            : (x: 0, y: 0)
+
         return AnyView(
-            cardFace(vinyl: front, isInteractive: flipPhase == .idle)
+            SleeveView(depth: 6, shadowRadius: 16, tilt: tilt) {
+                cardFace(vinyl: front, isInteractive: flipPhase == .idle)
+            }
                 .frame(width: CrateStack.cardSize, height: CrateStack.cardSize)
                 .matchedGeometryEffect(id: front.id, in: coverSpace)
                 .scaleEffect(scaleValue)
                 .rotationEffect(.degrees(rotation))
                 .offset(y: yOffset)
-                .shadow(color: .black.opacity(0.45), radius: 18, x: 0, y: 10)
                 .zIndex(flipPhase == .animating ? 5 : 10) // Lower z-index when animating to back
                 .animation(.spring(response: 0.35, dampingFraction: 0.8), value: scaleValue)
                 .animation(.spring(response: 0.35, dampingFraction: 0.8), value: yOffset)
@@ -578,6 +589,7 @@ struct SingleCrateView: View {
                             if dy > 0 {
                                 isDragging = true
                                 dragOffset = dy
+                                dragSideways = val.translation.width
                             }
                         }
                         .onEnded { val in
@@ -587,6 +599,7 @@ struct SingleCrateView: View {
                             } else {
                                 withAnimation(.spring(response: 0.5, dampingFraction: 0.8)) {
                                     dragOffset = 0
+                                    dragSideways = 0
                                     isDragging = false
                                 }
                             }
@@ -705,7 +718,7 @@ struct SingleCrateView: View {
     private func setViewMode(_ mode: ViewMode) {
         guard mode != viewMode, flipPhase == .idle else { return }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
-        withAnimation(.spring(response: 0.55, dampingFraction: 0.82)) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.55, dampingFraction: 0.82)) {
             if viewMode == .grid { selectedVinyls.removeAll() }
             if mode == .scatter { scatterOffsets = [:]; scatterZ = [:] }   // fresh spread each time
             viewMode = mode
@@ -806,6 +819,7 @@ struct SingleCrateView: View {
         
         // Reset drag state
         dragOffset = 0
+        dragSideways = 0
         isDragging = false
         
         // Calculate the target position for the front card to move to the back
@@ -886,6 +900,69 @@ struct SingleCrateView: View {
 
 private extension View {
     func asAnyView() -> AnyView { AnyView(self) }
+}
+
+// MARK: - Layout switcher (VIS-32)
+
+/// Compact capsule segmented control (icon over label) pinned at the bottom
+/// centre of the crate. Falls back to icons only when large text won't fit.
+private struct CrateLayoutSwitcher: View {
+    let modes: [ViewMode]
+    @Binding var selection: ViewMode
+
+    @Namespace private var pill
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            segments(showLabels: true)
+            segments(showLabels: false)
+        }
+        .padding(.horizontal, 16)
+    }
+
+    private func segments(showLabels: Bool) -> some View {
+        HStack(spacing: 2) {
+            ForEach(modes, id: \.self) { mode in
+                let isOn = mode == selection
+                Button {
+                    selection = mode
+                } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: mode.icon)
+                            .font(.system(size: 17, weight: .semibold))
+                        if showLabels {
+                            Text(mode.label)
+                                .font(.caption2.weight(.semibold))
+                                .lineLimit(1)
+                                .fixedSize()
+                        }
+                    }
+                    .foregroundStyle(isOn ? Color.sonexEspresso : Color.sonexMilk)
+                    .padding(.horizontal, 14)
+                    .frame(minWidth: 56, minHeight: 48)
+                    .background {
+                        if isOn {
+                            Capsule()
+                                .fill(Color.sonexAccent)
+                                .matchedGeometryEffect(id: "pill", in: pill)
+                        }
+                    }
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(mode.label)
+                .accessibilityAddTraits(isOn ? .isSelected : [])
+            }
+        }
+        .padding(4)
+        .background(Color.sonexEspresso.opacity(0.85), in: Capsule())
+        .overlay(Capsule().strokeBorder(Color.sonexMilk.opacity(0.15), lineWidth: 1))
+        .shadow(color: .black.opacity(0.35), radius: 10, y: 4)
+        .animation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8), value: selection)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Crate layout")
+    }
 }
 
 // MARK: - Scatter layout

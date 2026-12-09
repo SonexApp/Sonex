@@ -239,7 +239,7 @@ struct RecordSearchView: View {
                                     .resizable()
                                     .scaledToFill()
                                     .frame(width: 52, height: 52)
-                                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                                    .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
                             default:
                                 Image(systemName: "record.circle")
                                     .font(.title2)

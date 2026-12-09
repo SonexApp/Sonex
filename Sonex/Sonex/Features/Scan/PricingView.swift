@@ -12,6 +12,7 @@ struct PricingView: View {
     @Bindable var registrationData: VinylRegistrationData
     @State private var dbManager = SonexDBManager.shared
     @State private var isRegistering = false
+    @State private var saveError: String?
     @FocusState private var isPriceFocused: Bool
     
     var body: some View {
@@ -29,7 +30,7 @@ struct PricingView: View {
                             albumCoverPlaceholder
                         }
                         .frame(width: 60, height: 60)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
                     } else {
                         albumCoverPlaceholder
                     }
@@ -95,7 +96,8 @@ struct PricingView: View {
                     }
                 }
                 
-                // List for Sale Toggle
+                // List for Sale Toggle (collection adds only; VIS-31)
+                if !registrationData.isWishlist {
                 VStack(spacing: 16) {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
@@ -178,6 +180,7 @@ struct PricingView: View {
                 }
                 .padding(.horizontal)
                 .animation(.easeInOut(duration: 0.3), value: registrationData.forSale)
+                }
                 
                 Spacer(minLength: 100)
             }
@@ -185,7 +188,13 @@ struct PricingView: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {
-                
+                if let saveError {
+                    Text(saveError)
+                        .font(.footnote)
+                        .foregroundStyle(Color.sonexError)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                }
                 Button(action: {
                     registerVinyl()
                 }) {
@@ -256,6 +265,7 @@ struct PricingView: View {
         guard !isRegistering else { return }
         
         isRegistering = true
+        saveError = nil
         
         Task {
             do {
@@ -277,7 +287,7 @@ struct PricingView: View {
                 
                 print("📦 [registerVinyl] Adding \(registrationData.isWishlist ? "wishlist" : "owned") item to \(crateName) crate")
                 
-                let vinyl = try await dbManager.registerVinyl(
+                var vinyl = try await dbManager.registerVinyl(
                     title: registrationData.title,
                     artist: registrationData.artist,
                     crateId: targetCrateId,
@@ -299,7 +309,13 @@ struct PricingView: View {
                     editionNotes: registrationData.editionNotes.isEmpty ? nil : registrationData.editionNotes,
                     sleeveGrade: registrationData.sleeveGrade
                 )
-                
+
+                // SNX-100: no cover (manual entry, or none chosen) gets its
+                // own generated sleeve. Offline, it's made on a later visit.
+                if let sleeveUrl = await dbManager.generateSleeveIfMissing(for: vinyl) {
+                    vinyl.coverArtUrl = sleeveUrl
+                }
+
                 await MainActor.run {
                     print("🎵 Successfully registered vinyl: \(vinyl.title)")
                     print("📄 Current step before nextStep(): \(registrationData.currentStep)")
@@ -312,7 +328,7 @@ struct PricingView: View {
                 await MainActor.run {
                     print("❌ Failed to register vinyl: \(error)")
                     print("📄 Current step during error: \(registrationData.currentStep)")
-                    // Handle error - could show alert
+                    saveError = "Couldn't save this record: \(error.localizedDescription)"
                     isRegistering = false
                 }
             }

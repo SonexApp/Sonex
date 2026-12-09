@@ -56,6 +56,18 @@ struct AlbumDetailsView: View {
     
     @State private var showingMakeOffer = false
 
+    // Front / back cover (SNX-102)
+    @State private var showingBackCover = false
+    @State private var coverTarget: CoverSide = .front
+    /// "Photograph front and back": after the front is saved, ask for the back.
+    @State private var photographingBoth = false
+    // Scanned details (VIS-34)
+    @State private var codesExpanded = false
+    @State private var copiedCode: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum CoverSide { case front, back }
+
     init(vinyl: VinylEntry) {
         self._vinyl = State(initialValue: vinyl)
     }
@@ -90,11 +102,21 @@ struct AlbumDetailsView: View {
                 ScrollView {
                     VStack(spacing: 24) {
                         albumArtworkSection
-                        albumInfoSection
-                        detailsSection
-                        
-                        // Hide notes and artifacts sections for wishlist items
+
+                        if needsCoverPhotos {
+                            coverPhotosPrompt
+                        }
+
+                        // VIS-34: scanned details in labelled groups; empty
+                        // fields and groups are hidden.
+                        if !isCurrentUserOwner {
+                            ownerSection
+                        }
+                        releaseSection
+                        pressingSection
+                        codesSection
                         if !isInWishlistCrate {
+                            conditionSection
                             notesSection
                         }
                         
@@ -138,11 +160,39 @@ struct AlbumDetailsView: View {
 //                }
 //            }
         }
-        .photoCaptureFlow(
-            isPresented: $showCameraView,
-            options: PhotoCaptureOptions(title: "Album Cover", cameraHint: "Take a photo of the album cover", crop: .square)
-        ) { image in
-            Task { await uploadCoverArt(image) }
+        .photoCaptureFlow(isPresented: $showCameraView, options: coverCaptureOptions) { image in
+            let side = coverTarget
+            Task { await uploadCover(image, side: side) }
+        }
+        .sheet(isPresented: $showingLocationEditor) {
+            LocationNoteEditorView(
+                locationNote: $editedLocationNote,
+                vinylTitle: vinyl.title,
+                isUpdating: $isUpdatingLocation,
+                onSave: { newLocationNote in
+                    Task { await updateLocationNote(newLocationNote) }
+                }
+            )
+        }
+        .sheet(isPresented: $showingGradeNotesEditor) {
+            GradeNotesEditorView(
+                gradeNotes: $editedGradeNotes,
+                vinylTitle: vinyl.title,
+                isUpdating: $isUpdatingGradeNotes,
+                onSave: { newGradeNotes in
+                    Task { await updateGradeNotes(newGradeNotes) }
+                }
+            )
+        }
+        .sheet(isPresented: $showingEditionNotesEditor) {
+            EditionNotesEditorView(
+                editionNotes: $editedEditionNotes,
+                vinylTitle: vinyl.title,
+                isUpdating: $isUpdatingEditionNotes,
+                onSave: { newEditionNotes in
+                    Task { await updateEditionNotes(newEditionNotes) }
+                }
+            )
         }
         .sheet(isPresented: $showingMakeOffer) {
             MakeOfferView(targetRecord: vinyl)
@@ -177,47 +227,77 @@ struct AlbumDetailsView: View {
             )
         }
         .hidesDock()
-        .onChange(of: isUploadingImage) { oldValue, newValue in
-            print("🔄 [UI] isUploadingImage changed from \(oldValue) to \(newValue)")
+        .onChange(of: vinyl.coverArtUrl) {
+            imageRefreshId = UUID()   // force the cached image view to reload
         }
-        .onChange(of: vinyl.coverArtUrl) { oldValue, newValue in
-            print("🔄 [UI] coverArtUrl changed from '\(oldValue ?? "nil")' to '\(newValue ?? "nil")'")
-            // Force AsyncImage refresh when cover art URL changes
+        .onChange(of: vinyl.backCoverUrl) {
             imageRefreshId = UUID()
         }
+        .sensoryFeedback(.success, trigger: copiedCode) { _, new in new != nil }
         .task {
             await loadInitialData()
             if !isCurrentUserOwner {
                 viewerWishlistKeys = await dbManager.wishlistAlbumKeys()
             }
+            await generateSleeveIfNeeded()
         }
     }
     
+    private var hasBackCover: Bool { !(vinyl.backCoverUrl ?? "").isEmpty }
+
+    /// The owner can photograph covers (not for wishlist items).
+    private var canEditCovers: Bool { shouldShowOwnerControls && !isInWishlistCrate }
+
+    /// SNX-102: no real front photo yet (missing, or a generated sleeve).
+    private var needsCoverPhotos: Bool {
+        canEditCovers && !isUploadingImage &&
+            ((vinyl.coverArtUrl ?? "").isEmpty || GeneratedSleeve.isGenerated(vinyl.coverArtUrl))
+    }
+
+    private var coverCaptureOptions: PhotoCaptureOptions {
+        switch coverTarget {
+        case .front:
+            return PhotoCaptureOptions(title: "Front Cover", cameraHint: "Take a photo of the front cover", crop: .square)
+        case .back:
+            return PhotoCaptureOptions(
+                title: "Back Cover", cameraHint: "Take a photo of the back cover", crop: .square,
+                onRemove: hasBackCover ? { Task { await removeBackCover() } } : nil)
+        }
+    }
+
+    private func captureCover(_ side: CoverSide, thenBack: Bool = false) {
+        coverTarget = side
+        photographingBoth = thenBack
+        showCameraView = true
+    }
+
+    private func setShowingBack(_ back: Bool) {
+        guard back != showingBackCover, hasBackCover || !back else { return }
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.35)) { showingBackCover = back }
+    }
+
     @ViewBuilder
     private var albumArtworkSection: some View {
+        let showsBack = showingBackCover && hasBackCover
         VStack(spacing: 16) {
             ZStack(alignment: .topTrailing) {
                 // Disk-cached so the cover shows offline (SNX-30).
-                CachedAsyncImageView(url: vinyl.coverArtUrl) {
+                CachedAsyncImageView(url: showsBack ? vinyl.backCoverUrl : vinyl.coverArtUrl) {
                     RoundedRectangle(cornerRadius: CoverStyle.cornerRadius)
                         .fill(Color.sonexSurfaceElevated.opacity(0.3))
                         .overlay {
-                            if isUploadingImage {
-                                ProgressView()
-                                    .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexMilk))
-                                    .scaleEffect(1.2)
-                            } else {
-                                Image(systemName: "music.note")
-                                    .font(.system(size: 40))
-                                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
-                            }
+                            Image(systemName: "music.note")
+                                .font(.system(size: 40))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         }
                 }
                 .scaledToFill()
                 .frame(width: 350, height: 350)
                 .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
                 .id(imageRefreshId) // Force refresh when ID changes
-                .coverStickers(CoverStickers(vinyl: vinyl, isWishlisted: showsWishlistSticker, size: 48), inset: 12)
+                .coverStickers(showsBack ? CoverStickers(isTagged: false, isForSale: false, isWishlisted: false)
+                                         : CoverStickers(vinyl: vinyl, isWishlisted: showsWishlistSticker, size: 48),
+                               inset: 12)
                 .overlay {
                     // Loading overlay for upload
                     if isUploadingImage {
@@ -236,12 +316,17 @@ struct AlbumDetailsView: View {
                             )
                     }
                 }
-                
-                // Camera Button - Only visible to owner and not for wishlist items
-                if shouldShowOwnerControls && !isInWishlistCrate {
-                    Button(action: {
-                        showCameraView = true
-                    }) {
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(showsBack ? "Back cover" : "Front cover")
+                .accessibilityAction(named: showsBack ? "Show front cover" : "Show back cover") {
+                    setShowingBack(!showsBack)
+                }
+
+                // Camera: replaces the side on screen. Owner only, not for wishlist items.
+                if canEditCovers {
+                    Button {
+                        captureCover(showsBack ? .back : .front)
+                    } label: {
                         Image(systemName: "camera.fill")
                             .font(.system(size: 14, weight: .medium))
                             .foregroundColor(Color.sonexMilk)
@@ -249,18 +334,44 @@ struct AlbumDetailsView: View {
                             .background(
                                 Circle()
                                     .fill(Color.sonexEspresso.opacity(0.7))
-                                    .overlay(
-                                        Circle()
-                                            .stroke(Color.sonexMilk.opacity(0.3), lineWidth: 1)
-                                    )
+                                    .overlay(Circle().stroke(Color.sonexMilk.opacity(0.3), lineWidth: 1))
                             )
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
                     }
-                    .padding(.top, 8)
-                    .padding(.trailing, 8)
+                    .accessibilityLabel(showsBack ? "Replace back cover" : "Replace front cover")
+                    .padding(.top, 2)
+                    .padding(.trailing, 2)
                     .disabled(isUploadingImage)
                 }
             }
-            
+            // SNX-102: swipe sideways between front and back.
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 24).onEnded { value in
+                    guard hasBackCover, abs(value.translation.width) > max(50, abs(value.translation.height) * 2) else { return }
+                    setShowingBack(!showingBackCover)
+                }
+            )
+
+            if hasBackCover {
+                Picker("Cover side", selection: Binding(get: { showingBackCover }, set: { setShowingBack($0) })) {
+                    Text("Front").tag(false)
+                    Text("Back").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(maxWidth: 220)
+            } else if canEditCovers && !needsCoverPhotos {
+                Button {
+                    captureCover(.back)
+                } label: {
+                    Label("Add back cover", systemImage: "camera")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(Color.sonexAccent)
+                        .frame(minHeight: 44)
+                }
+                .disabled(isUploadingImage)
+            }
+
             VStack(spacing: 4) {
                 HStack(spacing: 8) {
                     Text(vinyl.title)
@@ -279,6 +390,7 @@ struct AlbumDetailsView: View {
                             .padding(.vertical, 2)
                             .background(Color.sonexAccent)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .accessibilityLabel("Grade: media \(vinyl.mediaGrade?.displayName ?? "not graded"), sleeve \(vinyl.sleeveGrade?.displayName ?? "not graded")")
                     }
                 }
                 
@@ -286,235 +398,188 @@ struct AlbumDetailsView: View {
                     .font(.subheadline)
                     .foregroundStyle(Color.sonexAccent)
                     .multilineTextAlignment(.center)
-                
-                if let format = vinyl.format {
-                    Text(format)
-                        .font(.caption)
-                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
-                        .multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    /// SNX-102: the record has no real cover photo; the owner is asked for
+    /// the front, then the back.
+    private var coverPhotosPrompt: some View {
+        SonexCard(title: "Cover photos") {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Photograph this record's front and back covers")
+                    .font(.headline)
+                    .foregroundStyle(Color.sonexMilk)
+                Text("Front first, then the back. They show in your crates and on the Spines shelf.")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.sonexMilk.opacity(0.8))
+                Button {
+                    captureCover(.front, thenBack: true)
+                } label: {
+                    Label("Photograph Covers", systemImage: "camera.fill")
+                        .font(.headline)
+                        .foregroundStyle(Color.sonexEspresso)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Color.sonexAccent, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
         }
     }
-    
-    @ViewBuilder
-    private var detailsSection: some View {
-        VStack(spacing: 0) {
-            sectionHeader("DETAILS")
-            
-            VStack(spacing: 0) {
-                // Owner information - show if current user is not the owner
-                if !isCurrentUserOwner {
-                    let ownerName = vinylOwner?.displayName ?? vinylOwner?.username ?? "Unknown Owner"
-                    
-                    NavigationLink(destination: UserDetailsView(userId: vinyl.ownerId)) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("OWNER")
-                                    .font(.caption2)
-                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
-                                Text(ownerName)
-                                    .font(.caption)
-                                    .fontWeight(.medium)
-                                    .foregroundStyle(Color.sonexMilk)
-                            }
-                            
-                            Spacer()
-                            
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                                .foregroundStyle(Color.sonexMilk.opacity(0.4))
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                    }
-                    .buttonStyle(PlainButtonStyle())
+
+    // MARK: - Scanned details (VIS-34)
+
+    /// Non-owners see whose copy this is.
+    private var ownerSection: some View {
+        detailCard("OWNER") {
+            NavigationLink(destination: UserDetailsView(userId: vinyl.ownerId)) {
+                HStack {
+                    Text(vinylOwner?.displayName ?? vinylOwner?.username ?? "Unknown Owner")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.sonexMilk)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
-                
-                // NFC Tag status
-                let isTagged = vinyl.isTagged
-                detailRow(title: "NFC TAG", value: isTagged ? "Tagged" : "Not Tagged")
-                
-                detailRow(title: "PRESSING", value: vinyl.releaseEdition.rawValue.capitalized)
-                
-                // Hide barcode for wishlist items
-                if !isInWishlistCrate, let barcode = vinyl.barcode, !barcode.isEmpty {
-                    let hasMatrixCatalog = vinyl.matrixCode?.isEmpty == false && vinyl.catalogNumber?.isEmpty == false
-                    detailRow(title: "BARCODE", value: barcode, isLast: !hasMatrixCatalog)
-                }
-                
-                if let matrixCode = vinyl.matrixCode, !matrixCode.isEmpty,
-                   let catalogNumber = vinyl.catalogNumber, !catalogNumber.isEmpty {
-                    detailRow(title: "MATRIX / CATALOG", value: "\(matrixCode) - \(catalogNumber)", isLast: true)
-                }
-                
-                // This ensures we always have at least one view in the VStack
-                if vinyl.pressing?.isEmpty != false && vinyl.createdAt == nil && 
-                   (vinyl.matrixCode?.isEmpty != false || vinyl.catalogNumber?.isEmpty != false) &&
-                   vinyl.barcode?.isEmpty != false {
-                    HStack {
-                        Text("No additional details available")
-                            .font(.caption)
-                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                        Spacer()
-                    }
-                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 48)
             }
-            .background(Color.sonexMilk.opacity(0.1))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .buttonStyle(.plain)
         }
     }
-    
+
+    private var releaseFields: [(String, String)] {
+        nonEmpty([("ARTIST", vinyl.artist), ("TITLE", vinyl.title), ("LABEL", vinyl.label),
+                  ("YEAR", vinyl.year.map(String.init)), ("FORMAT", vinyl.format)])
+    }
+
     @ViewBuilder
-    private var albumInfoSection: some View {
-        VStack(alignment: .center, spacing: 8) {
-            // Combine label and year in a single line
-            HStack(spacing: 8) {
-                if let label = vinyl.label, !label.isEmpty {
-                    Text(label)
-                        .font(.caption)
-                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
-                        .multilineTextAlignment(.center)
-                }
-                
-                if let label = vinyl.label, !label.isEmpty, let year = vinyl.year {
-                    Text("•")
-                        .font(.caption)
-                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
-                }
-                
-                if let year = vinyl.year {
-                    Text(String(year))
-                        .font(.caption)
-                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
-                }
-            }
-            
-            // Format display is now hidden - removed the format section entirely
+    private var releaseSection: some View {
+        let fields = releaseFields
+        if !fields.isEmpty {
+            detailCard("RELEASE") { fieldRows(fields) }
         }
     }
-    
+
     @ViewBuilder
-    private var notesSection: some View {
-        VStack(spacing: 0) {
-            sectionHeader("NOTES")
-            
-            VStack(spacing: 0) {
-                // Location Notes
-                if shouldShowOwnerControls {
-                    Button(action: {
-                        editedLocationNote = vinyl.locationNote ?? ""
-                        showingLocationEditor = true
-                    }) {
-                        noteEditorRow(
-                            title: "LOCATION",
-                            value: vinyl.locationNote,
-                            placeholder: "Location notes will help you find this record in your collection"
-                        )
-                    }
-                } else {
-                    staticNoteRow(
-                        title: "LOCATION",
-                        value: vinyl.locationNote,
-                        placeholder: "No location notes"
-                    )
-                }
-                
-                Divider()
-                    .background(Color.sonexMilk.opacity(0.2))
-                    .padding(.horizontal, 16)
-                
-                // Grade Notes
-                if shouldShowOwnerControls {
-                    Button(action: {
-                        editedGradeNotes = vinyl.gradeNotes ?? ""
-                        showingGradeNotesEditor = true
-                    }) {
-                        noteEditorRow(
-                            title: "GRADING",
-                            value: vinyl.gradeNotes,
-                            placeholder: "Add notes about the condition and grading of this record"
-                        )
-                    }
-                } else {
-                    staticNoteRow(
-                        title: "GRADING",
-                        value: vinyl.gradeNotes,
-                        placeholder: "No grading notes"
-                    )
-                }
-                
-                Divider()
-                    .background(Color.sonexMilk.opacity(0.2))
-                    .padding(.horizontal, 16)
-                
-                // Edition Notes
-                if shouldShowOwnerControls {
-                    Button(action: {
+    private var pressingSection: some View {
+        let fields = nonEmpty([("PRESSING", vinyl.pressing), ("EDITION", vinyl.releaseEdition.displayName)])
+        let showsNotes = !isInWishlistCrate && (shouldShowOwnerControls || !(vinyl.editionNotes ?? "").isEmpty)
+        if !fields.isEmpty || showsNotes {
+            detailCard("PRESSING") {
+                fieldRows(fields, dividerAfterLast: showsNotes)
+                if showsNotes {
+                    noteRow(title: "EDITION NOTES", value: vinyl.editionNotes,
+                            placeholder: "Add notes about this specific edition or pressing") {
                         editedEditionNotes = vinyl.editionNotes ?? ""
                         showingEditionNotesEditor = true
-                    }) {
-                        noteEditorRow(
-                            title: "EDITION",
-                            value: vinyl.editionNotes,
-                            placeholder: "Add notes about this specific edition or pressing",
-                            isLast: true
-                        )
                     }
-                } else {
-                    staticNoteRow(
-                        title: "EDITION",
-                        value: vinyl.editionNotes,
-                        placeholder: "No edition notes",
-                        isLast: true
-                    )
                 }
             }
-            .background(Color.sonexMilk.opacity(0.1))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
         }
-        .sheet(isPresented: $showingLocationEditor) {
-            if shouldShowOwnerControls {
-                LocationNoteEditorView(
-                    locationNote: $editedLocationNote,
-                    vinylTitle: vinyl.title,
-                    isUpdating: $isUpdatingLocation,
-                    onSave: { newLocationNote in
-                        Task {
-                            await updateLocationNote(newLocationNote)
-                        }
+    }
+
+    @ViewBuilder
+    private var codesSection: some View {
+        let fields = nonEmpty([("CATALOG NUMBER", vinyl.catalogNumber), ("MATRIX", vinyl.matrixCode),
+                               ("BARCODE", isInWishlistCrate ? nil : vinyl.barcode)])
+        if !fields.isEmpty {
+            detailCard("CODES") {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { codesExpanded.toggle() }
+                } label: {
+                    HStack {
+                        Text(fields.map { $0.0.capitalized }.joined(separator: ", "))
+                            .font(.subheadline)
+                            .foregroundStyle(Color.sonexMilk)
+                            .multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.sonexAccent)
+                            .rotationEffect(.degrees(codesExpanded ? 180 : 0))
                     }
-                )
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(codesExpanded ? "Hide codes" : "Show codes")
+                .accessibilityAddTraits(.isHeader)
+
+                if codesExpanded {
+                    Divider().background(Color.sonexMilk.opacity(0.2)).padding(.horizontal, 16)
+                    fieldRows(fields, copyable: true)
+                }
             }
         }
-        .sheet(isPresented: $showingGradeNotesEditor) {
-            if shouldShowOwnerControls {
-                GradeNotesEditorView(
-                    gradeNotes: $editedGradeNotes,
-                    vinylTitle: vinyl.title,
-                    isUpdating: $isUpdatingGradeNotes,
-                    onSave: { newGradeNotes in
-                        Task {
-                            await updateGradeNotes(newGradeNotes)
-                        }
+    }
+
+    @ViewBuilder
+    private var conditionSection: some View {
+        let fields = nonEmpty([("MEDIA GRADE", vinyl.mediaGrade.map { "\($0.rawValue) · \($0.displayName)" }),
+                               ("SLEEVE GRADE", vinyl.sleeveGrade.map { "\($0.rawValue) · \($0.displayName)" })])
+        let showsNotes = shouldShowOwnerControls || !(vinyl.gradeNotes ?? "").isEmpty
+        if !fields.isEmpty || showsNotes {
+            detailCard("CONDITION") {
+                fieldRows(fields, dividerAfterLast: showsNotes)
+                if showsNotes {
+                    noteRow(title: "GRADE NOTES", value: vinyl.gradeNotes,
+                            placeholder: "Add notes about the condition and grading of this record") {
+                        editedGradeNotes = vinyl.gradeNotes ?? ""
+                        showingGradeNotesEditor = true
                     }
-                )
+                }
             }
         }
-        .sheet(isPresented: $showingEditionNotesEditor) {
-            if shouldShowOwnerControls {
-                EditionNotesEditorView(
-                    editionNotes: $editedEditionNotes,
-                    vinylTitle: vinyl.title,
-                    isUpdating: $isUpdatingEditionNotes,
-                    onSave: { newEditionNotes in
-                        Task {
-                            await updateEditionNotes(newEditionNotes)
-                        }
-                    }
-                )
+    }
+
+    private func nonEmpty(_ fields: [(String, String?)]) -> [(String, String)] {
+        fields.compactMap { title, value in
+            guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return (title, value)
+        }
+    }
+
+    private func detailCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            sectionHeader(title)
+            VStack(spacing: 0) { content() }
+                .background(Color.sonexMilk.opacity(0.1))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    @ViewBuilder
+    private func fieldRows(_ fields: [(String, String)], copyable: Bool = false, dividerAfterLast: Bool = false) -> some View {
+        ForEach(Array(fields.enumerated()), id: \.offset) { index, field in
+            detailRow(title: field.0, value: field.1, isLast: index == fields.count - 1 && !dividerAfterLast,
+                      copyable: copyable)
+        }
+    }
+
+    /// Owner: tap to edit. Others: read only (only shown when filled in).
+    @ViewBuilder
+    private func noteRow(title: String, value: String?, placeholder: String, edit: @escaping () -> Void) -> some View {
+        if shouldShowOwnerControls {
+            Button(action: edit) {
+                noteEditorRow(title: title, value: value, placeholder: placeholder)
+            }
+        } else {
+            staticNoteRow(title: title, value: value, placeholder: "")
+        }
+    }
+
+    @ViewBuilder
+    private var notesSection: some View {
+        let hasLocation = !(vinyl.locationNote ?? "").isEmpty
+        if shouldShowOwnerControls || hasLocation {
+            detailCard("NOTES") {
+                noteRow(title: "LOCATION", value: vinyl.locationNote,
+                        placeholder: "Location notes will help you find this record in your collection") {
+                    editedLocationNote = vinyl.locationNote ?? ""
+                    showingLocationEditor = true
+                }
             }
         }
     }
@@ -930,22 +995,43 @@ struct AlbumDetailsView: View {
     }
     
     @ViewBuilder
-    private func detailRow(title: String, value: String, isLast: Bool = false) -> some View {
+    private func detailRow(title: String, value: String, isLast: Bool = false, copyable: Bool = false) -> some View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.caption2)
-                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     Text(value)
-                        .font(.caption)
+                        .font(.subheadline)
                         .fontWeight(.medium)
                         .foregroundStyle(Color.sonexMilk)
+                        .textSelection(.enabled)
                 }
+                .accessibilityElement(children: .combine)
                 Spacer()
+                if copyable {
+                    let copied = copiedCode == title
+                    Button {
+                        UIPasteboard.general.string = value
+                        copiedCode = title
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            if copiedCode == title { copiedCode = nil }
+                        }
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.sonexAccent)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(copied ? "Copied" : "Copy \(title.lowercased())")
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.leading, 16)
+            .padding(.trailing, copyable ? 4 : 16)
+            .padding(.vertical, copyable ? 2 : 12)
             
             if !isLast {
                 Divider()
@@ -1117,7 +1203,7 @@ struct AlbumDetailsView: View {
         }
         
         do {
-            guard let currentUserId = currentUser?.id else {
+            guard currentUser != nil else {
                 throw SonexDBError.notAuthenticated
             }
             
@@ -1163,111 +1249,52 @@ struct AlbumDetailsView: View {
         }
     }
     
-    @MainActor
-    private func uploadCoverArt(_ image: UIImage) async {
-        guard shouldShowOwnerControls else {
-            print("❌ [uploadCoverArt] Non-owner attempted to upload cover art")
-            return
-        }
-        
-        print("🚀 [uploadCoverArt] Starting upload process...")
-        print("🔄 [uploadCoverArt] Setting isUploadingImage to true")
+    // MARK: - Covers (SNX-102)
+
+    /// Saves a cropped front or back cover photo. After the front of a
+    /// "photograph both" run, asks for the back.
+    private func uploadCover(_ image: UIImage, side: CoverSide) async {
+        guard canEditCovers else { return }
         isUploadingImage = true
-        uploadError = nil
-        
-        defer {
-            print("🔄 [uploadCoverArt] Setting isUploadingImage to false (defer)")
-            isUploadingImage = false
-        }
-        
+        defer { isUploadingImage = false }
         do {
-            // Remember the old upload; it's removed only after the new cover is
-            // saved, so a failed upload never leaves the record pointing at a
-            // deleted file (BUG-34).
-            let previousUrl = vinyl.coverArtUrl
-
-            print("☁️ [uploadCoverArt] Starting upload to storage...")
-            
-            // Create a temporary VinylRegistrationData for the upload function
-            var tempRegistrationData = VinylRegistrationData()
-//            tempRegistrationData.id = vinyl.id
-            tempRegistrationData.title = vinyl.title
-            tempRegistrationData.artist = vinyl.artist
-            
-            let coverArtUrl = try await SonexDBManager.shared.uploadAndSetCoverArt(
-                for: tempRegistrationData,
-                image: image
-            )
-            
-            print("✅ Successfully uploaded cover art: \(coverArtUrl)")
-            print("🔄 [uploadCoverArt] Updating vinyl.coverArtUrl to: \(coverArtUrl)")
-            
-            // Update the vinyl entry in the database
-            try await SonexDBManager.shared.updateVinylCoverArt(
-                entryId: vinyl.id,
-                coverArtUrl: coverArtUrl
-            )
-
-            if let previousUrl, !previousUrl.isEmpty, previousUrl != coverArtUrl,
-               isSupabaseStorageUrl(previousUrl) {
-                do {
-                    try await SonexDBManager.shared.deleteCoverArtFromStorage(url: previousUrl)
-                } catch {
-                    // Leaves an orphaned file at worst; the record is already correct.
-                    print("⚠️ [uploadCoverArt] Couldn't remove the previous cover: \(error)")
+            switch side {
+            case .front:
+                vinyl.coverArtUrl = try await dbManager.replaceFrontCover(image, for: vinyl)
+                setShowingBack(false)
+                if photographingBoth {
+                    photographingBoth = false
+                    // Let the cropper close before the next photo dialog opens.
+                    try? await Task.sleep(for: .milliseconds(600))
+                    captureCover(.back)
                 }
+            case .back:
+                vinyl.backCoverUrl = try await dbManager.setBackCover(image, for: vinyl)
+                setShowingBack(true)
             }
-            
-            // Force UI update by explicitly setting the cover art URL and refreshing AsyncImage
-            await MainActor.run {
-                print("🎯 [uploadCoverArt] MainActor: Updating vinyl coverArtUrl")
-                // Create updated vinyl entry
-                vinyl = VinylEntry(
-                    id: vinyl.id,
-                    ownerId: vinyl.ownerId,
-                    musicBrainzReleaseId: vinyl.musicBrainzReleaseId,
-                    nfcTagHash: vinyl.nfcTagHash,
-                    title: vinyl.title,
-                    artist: vinyl.artist,
-                    label: vinyl.label,
-                    year: vinyl.year,
-                    pressing: vinyl.pressing,
-                    format: vinyl.format,
-                    mediaGrade: vinyl.mediaGrade,
-                    gradeNotes: vinyl.gradeNotes,
-                    coverArtUrl: coverArtUrl,
-                    forSale: vinyl.forSale,
-                    askingPrice: vinyl.askingPrice,
-                    createdAt: vinyl.createdAt,
-                    catalogNumber: vinyl.catalogNumber,
-                    matrixCode: vinyl.matrixCode,
-                    barcode: vinyl.barcode,
-                    releaseEdition: vinyl.releaseEdition,
-                    editionNotes: vinyl.editionNotes,
-                    sleeveGrade: vinyl.sleeveGrade,
-                    locationNote: vinyl.locationNote
-                )
-                imageRefreshId = UUID() // Force AsyncImage to refresh
-                print("🔄 [uploadCoverArt] MainActor: Generated new imageRefreshId: \(imageRefreshId)")
-            }
-            
         } catch {
-            print("❌ Failed to upload cover art: \(error)")
-            await MainActor.run {
-                print("❌ [uploadCoverArt] MainActor: Setting upload error")
-                uploadError = error.localizedDescription
-            }
+            photographingBoth = false
+            uploadError = error.localizedDescription
         }
-        
-        print("🏁 [uploadCoverArt] Upload process completed")
     }
-    
-    private func isSupabaseStorageUrl(_ urlString: String) -> Bool {
-        // Check if the URL is from Supabase storage
-        // Typical Supabase storage URLs contain patterns like:
-        // - supabase.co/storage/v1/object/public/
-        // - supabase.in/storage/v1/object/public/
-        return urlString.contains("supabase") && urlString.contains("/storage/v1/object/")
+
+    private func removeBackCover() async {
+        guard canEditCovers else { return }
+        do {
+            try await dbManager.removeBackCover(for: vinyl)
+            setShowingBack(false)
+            vinyl.backCoverUrl = nil
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    /// SNX-100: a record of the owner's with no cover at all gets a generated sleeve.
+    private func generateSleeveIfNeeded() async {
+        guard isCurrentUserOwner, (vinyl.coverArtUrl ?? "").isEmpty else { return }
+        if let url = await dbManager.generateSleeveIfMissing(for: vinyl) {
+            vinyl.coverArtUrl = url
+        }
     }
     
     private func loadVinylCrates() async {
@@ -1305,32 +1332,7 @@ struct AlbumDetailsView: View {
                 locationNote: finalNote
             )
             
-            // Update the local vinyl object to reflect the change
-            vinyl = VinylEntry(
-                id: vinyl.id,
-                ownerId: vinyl.ownerId,
-                musicBrainzReleaseId: vinyl.musicBrainzReleaseId,
-                nfcTagHash: vinyl.nfcTagHash,
-                title: vinyl.title,
-                artist: vinyl.artist,
-                label: vinyl.label,
-                year: vinyl.year,
-                pressing: vinyl.pressing,
-                format: vinyl.format,
-                mediaGrade: vinyl.mediaGrade,
-                gradeNotes: vinyl.gradeNotes,
-                coverArtUrl: vinyl.coverArtUrl,
-                forSale: vinyl.forSale,
-                askingPrice: vinyl.askingPrice,
-                createdAt: vinyl.createdAt,
-                catalogNumber: vinyl.catalogNumber,
-                matrixCode: vinyl.matrixCode,
-                barcode: vinyl.barcode,
-                releaseEdition: vinyl.releaseEdition,
-                editionNotes: vinyl.editionNotes,
-                sleeveGrade: vinyl.sleeveGrade,
-                locationNote: finalNote
-            )
+            vinyl.locationNote = finalNote
             
             showingLocationEditor = false
         } catch {
@@ -1416,6 +1418,7 @@ struct AlbumDetailsView: View {
         // the sheet holding the old, empty one (seen in the simulator, Nov 19).
         let data = collectionRegistration
         data.reset()
+        data.isWishlistMove = true
         data.title = vinyl.title
         data.artist = vinyl.artist
         data.label = vinyl.label ?? ""
@@ -1478,32 +1481,8 @@ struct AlbumDetailsView: View {
                 askingPrice: newPrice
             )
             
-            // Update local vinyl object
-            vinyl = VinylEntry(
-                id: vinyl.id,
-                ownerId: vinyl.ownerId,
-                musicBrainzReleaseId: vinyl.musicBrainzReleaseId,
-                nfcTagHash: vinyl.nfcTagHash,
-                title: vinyl.title,
-                artist: vinyl.artist,
-                label: vinyl.label,
-                year: vinyl.year,
-                pressing: vinyl.pressing,
-                format: vinyl.format,
-                mediaGrade: vinyl.mediaGrade,
-                gradeNotes: vinyl.gradeNotes,
-                coverArtUrl: vinyl.coverArtUrl,
-                forSale: forSale,
-                askingPrice: newPrice,
-                createdAt: vinyl.createdAt,
-                catalogNumber: vinyl.catalogNumber,
-                matrixCode: vinyl.matrixCode,
-                barcode: vinyl.barcode,
-                releaseEdition: vinyl.releaseEdition,
-                editionNotes: vinyl.editionNotes,
-                sleeveGrade: vinyl.sleeveGrade,
-                locationNote: vinyl.locationNote
-            )
+            vinyl.forSale = forSale
+            vinyl.askingPrice = newPrice
             
             await loadVinylCrates() // Refresh crates to update For Sale crate membership
             showingPricingEditor = false
@@ -1522,32 +1501,8 @@ struct AlbumDetailsView: View {
                 askingPrice: nil
             )
             
-            // Update local vinyl object
-            vinyl = VinylEntry(
-                id: vinyl.id,
-                ownerId: vinyl.ownerId,
-                musicBrainzReleaseId: vinyl.musicBrainzReleaseId,
-                nfcTagHash: vinyl.nfcTagHash,
-                title: vinyl.title,
-                artist: vinyl.artist,
-                label: vinyl.label,
-                year: vinyl.year,
-                pressing: vinyl.pressing,
-                format: vinyl.format,
-                mediaGrade: vinyl.mediaGrade,
-                gradeNotes: vinyl.gradeNotes,
-                coverArtUrl: vinyl.coverArtUrl,
-                forSale: false,
-                askingPrice: nil,
-                createdAt: vinyl.createdAt,
-                catalogNumber: vinyl.catalogNumber,
-                matrixCode: vinyl.matrixCode,
-                barcode: vinyl.barcode,
-                releaseEdition: vinyl.releaseEdition,
-                editionNotes: vinyl.editionNotes,
-                sleeveGrade: vinyl.sleeveGrade,
-                locationNote: vinyl.locationNote
-            )
+            vinyl.forSale = false
+            vinyl.askingPrice = nil
             
             await loadVinylCrates() // Refresh crates to remove from For Sale crate
             showingPricingEditor = false

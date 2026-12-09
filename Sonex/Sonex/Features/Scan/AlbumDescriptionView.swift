@@ -47,7 +47,7 @@ struct AlbumDescriptionView: View {
                     image.resizable().scaledToFill()
                 } placeholder: { coverPlaceholder }
                 .frame(width: 56, height: 56)
-                .clipShape(RoundedRectangle(cornerRadius: 6))
+                .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
             } else {
                 coverPlaceholder
             }

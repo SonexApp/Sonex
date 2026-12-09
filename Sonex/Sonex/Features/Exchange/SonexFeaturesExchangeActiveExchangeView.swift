@@ -67,7 +67,9 @@ private final class ActiveExchangeViewModel {
         exchange.lastActorId == currentUserId
     }
 
-    /// Whether the current user initiated the exchange (is the buyer).
+    /// Whether the current user is the buyer. Usually the buyer opened the
+    /// exchange, but a seller can open one with "Offer to sell" (SNX-99);
+    /// turns always follow `lastActorId`, never who opened it.
     var isBuyer: Bool { exchange.buyerId == currentUserId }
 
     /// Whether the current user owns the target record (is the seller).
@@ -293,6 +295,10 @@ struct ActiveExchangeView: View {
                                     .padding(.horizontal, 16)
                                 zoneB
                                     .padding(.horizontal, 16)
+                                if vm.exchange.isOpenSellerOffer {
+                                    sellerOfferNote
+                                        .padding(.horizontal, 16)
+                                }
                                 actionRow
                                     .padding(.horizontal, 16)
                                 zoneC
@@ -618,13 +624,31 @@ struct ActiveExchangeView: View {
                 .font(.system(size: 9, weight: .bold))
             Text(isSupplement
                  ? "$\(Int(amount)) sweetener"   // buyer is adding cash on top of a trade record
-                 : "$\(Int(amount)) cash offer")  // buyer has no trade record — cash-only
+                 : vm.exchange.isOpenSellerOffer
+                    ? "$\(Int(amount)) price"     // SNX-99: the seller's asking price
+                    : "$\(Int(amount)) cash offer")  // buyer has no trade record — cash-only
                 .font(.system(size: 11, weight: .semibold))
         }
         .foregroundStyle(Color.sonexAccent)
         .padding(.horizontal, 9)
         .padding(.vertical, 5)
         .background(Color.sonexAccent.opacity(0.15), in: Capsule())
+    }
+
+    // MARK: - Seller offer note (SNX-99)
+
+    /// Says who made an "Offer to sell", so it doesn't read as the buyer's offer.
+    private var sellerOfferNote: some View {
+        let seller = "@\(vm.counterparty?.username ?? "the seller")"
+        return Label(vm.isBuyer
+                     ? "\(seller) offered to sell you this record from your Wishlist. Accept, counter or decline."
+                     : "You offered to sell them this record from their Wishlist.",
+                     systemImage: "tag.fill")
+            .font(.subheadline)
+            .foregroundStyle(Color.sonexMilk.opacity(0.85))
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(12)
+            .background(Color.sonexAccent.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 
     // MARK: - Action Row
