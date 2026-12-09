@@ -10,11 +10,15 @@ import SonexShared
 
 struct RootView: View {
     @Environment(TabRouter.self) private var router
+    @Environment(\.scenePhase) private var scenePhase
     @State private var dbManager = SonexDBManager.shared
     @State private var backgroundNFCManager = BackgroundNFCManager.shared
     @State private var showingAlbumDetails = false
     @State private var detailsVinyl: VinylEntry?
     @State private var isAppActive = true
+    @State private var showingTermsAcceptance = false
+    /// SNX-87: shown when a tapped tag has no record yet.
+    @State private var tagNotice: String?
 
     var body: some View {
         ZStack(alignment: .bottom) {
@@ -39,20 +43,58 @@ struct RootView: View {
                 AlbumDetailsView(vinyl: vinyl)
             }
         }
+        // Tag links (https://sonex-app.com/tag/… and old sonex:// ones) are
+        // taken by the app-level handler (SonexApp) and arrive through
+        // `lastBackgroundTagHash` below, so they're handled once (BUG-24).
+        // Profile-code links (/u/<token>) open a Quick Swap (SNX-83).
         .onOpenURL { url in
-            handleIncomingURL(url)
+            if let token = ReceiveCodeLink.token(from: url.absoluteString) {
+                QuickSwapLinks.shared.pendingToken = token
+                router.navigate(to: .exchange)
+            }
+        }
+        .alert("Spin Tag", isPresented: Binding(get: { tagNotice != nil }, set: { if !$0 { tagNotice = nil } })) {
+            Button("OK", role: .cancel) { tagNotice = nil }
+        } message: {
+            Text(tagNotice ?? "")
+        }
+        .onReceive(backgroundNFCManager.$lastBackgroundTagHash) { tagHash in
+            guard tagHash != nil, let pending = backgroundNFCManager.consumePendingTag() else { return }
+            lookupAndShowAlbum(for: pending)
+        }
+        .task {
+            showingTermsAcceptance = await dbManager.needsTermsAcceptance()
+            await PushNotifications.shared.enable()
+            await LiveUpdates.shared.start() // OPS-01: one live channel per session
+            await UnreadExchanges.shared.load()
+        }
+        .onChange(of: scenePhase) { _, phase in
+            LiveUpdates.shared.handle(phase)
+            if phase == .active { UnreadExchanges.shared.refresh() }
+        }
+        // SNX-69: any exchange or message change can change the unread counts.
+        .onReceive(NotificationCenter.default.publisher(for: .liveUserChange)) { note in
+            guard let change = note.object as? LiveChange, change.table != .friendships else { return }
+            UnreadExchanges.shared.refresh()
+        }
+        .fullScreenCover(isPresented: $showingTermsAcceptance) {
+            TermsAcceptanceView { showingTermsAcceptance = false }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .pushNavigation)) { _ in
+            if let tab = PushNotifications.shared.pendingDestination {
+                router.navigate(to: tab)
+                PushNotifications.shared.pendingDestination = nil
+            }
         }
         .onChange(of: dbManager.isAuthenticated) { _, isAuthenticated in
             if !isAuthenticated {
+                Task { await LiveUpdates.shared.stop() }
+                UnreadExchanges.shared.reset()
                 router.navigate(to: .collection)
             }
         }
         .onChange(of: showingAlbumDetails) { _, isShowing in
             print("🔄 Album details sheet state changed: \(isShowing)")
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .backgroundNFCDetected)) { notification in
-            print("📡 Received backgroundNFCDetected notification")
-            handleBackgroundNFCDetection(notification)
         }
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.didBecomeActiveNotification)) { _ in
             isAppActive = true
@@ -64,67 +106,8 @@ struct RootView: View {
         }
     }
 
-    // MARK: - Deep link + App Clip URL handling
-    //
-    // Handles two URL schemes:
-    // 1. App Clip experience URLs: https://sonex.app/tag/{nfcTagHash}
-    // 2. NFC redirect URLs: sonex://album/{nfcTagHash}
-    //
-    // For NFC URLs, we look up the vinyl entry and show album details
+    // MARK: - Spin Tag links
 
-    private func handleIncomingURL(_ url: URL) {
-        print("🔗 Received URL: \(url)")
-        
-        // Handle sonex:// scheme (from NFC tags)
-        if url.scheme == "sonex" {
-            handleSonexURL(url)
-            return
-        }
-        
-        // Handle https://sonex.app URLs (App Clip experience)
-        guard url.host == "sonex.app",
-              url.pathComponents.count == 3,
-              url.pathComponents[1] == "tag" else { return }
-
-        let _ = url.pathComponents[2]
-        router.navigate(to: .scan)
-        // NFCManager picks up the hash and resolves it
-        // without requiring a physical tap
-        // nfcManager.resolveTagHash(tagHash)  ← wire up in Week 2
-    }
-    
-    private func handleSonexURL(_ url: URL) {
-        // sonex://album/{nfcTagHash}
-        guard url.host == "album",
-              url.pathComponents.count == 2 else {
-            print("❌ Invalid Sonex URL format: \(url)")
-            return
-        }
-        
-        let nfcTagHash = url.pathComponents[1]
-        lookupAndShowAlbum(for: nfcTagHash)
-    }
-    
-    private func handleBackgroundNFCDetection(_ notification: Notification) {
-        guard let userInfo = notification.userInfo else { 
-            print("❌ No userInfo in background NFC notification")
-            return 
-        }
-        
-        print("📱 Handling background NFC detection")
-        
-        // Handle both direct tagHash and URL formats
-        if let tagHash = userInfo["tagHash"] as? String {
-            print("🏷️ Got tag hash directly: \(tagHash)")
-            lookupAndShowAlbum(for: tagHash)
-        } else if let url = userInfo["url"] as? URL {
-            print("🔗 Got URL from background NFC: \(url)")
-            handleIncomingURL(url)
-        } else {
-            print("❌ No valid data in background NFC notification")
-        }
-    }
-    
     private func lookupAndShowAlbum(for tagHash: String) {
         print("🔍 Looking up vinyl for NFC tag: \(tagHash)")
         
@@ -154,31 +137,16 @@ struct RootView: View {
                             showingAlbumDetails = true
                         }
                     } else {
-                        print("❌ No vinyl found for NFC tag: \(tagHash)")
-                        // Could show an error or redirect to scan tab
-                        router.navigate(to: .scan)
+                        // SNX-87: an unlinked (e.g. pre-encoded) tag.
+                        tagNotice = "This Spin Tag isn't linked to a record yet. To link it to one of yours, open the record and tap Add Tag."
                     }
                 }
             } catch {
                 print("❌ Error looking up vinyl: \(error.localizedDescription)")
                 await MainActor.run {
-                    // Fallback to scan tab
-                    router.navigate(to: .scan)
+                    tagNotice = "Couldn't open this Spin Tag: \(error.localizedDescription)"
                 }
             }
         }
-    }
-    
-    // MARK: - Debug Helper
-    /// For testing background NFC detection manually
-    private func testBackgroundNFCDetection(tagHash: String = "test-hash-123") {
-        print("🧪 Testing background NFC detection with hash: \(tagHash)")
-        
-        // Simulate the notification that would be sent by BackgroundNFCManager
-        NotificationCenter.default.post(
-            name: .backgroundNFCDetected,
-            object: nil,
-            userInfo: ["tagHash": tagHash]
-        )
     }
 }

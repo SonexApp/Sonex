@@ -16,7 +16,8 @@ public enum ReleaseEdition: String, Codable, CaseIterable {
 public struct VinylEntry: Codable, Identifiable {
     public let id: String
     public let ownerId: String
-    public var discogsId: String?
+    /// MusicBrainz release ID (SNX-20 / SCH-04). Discogs is gone (D-01).
+    public var musicBrainzReleaseId: String?
     public var nfcTagHash: String?
     public var title: String
     public var artist: String
@@ -37,11 +38,13 @@ public struct VinylEntry: Codable, Identifiable {
     public var editionNotes: String?
     public var sleeveGrade: VinylGrade?
     public var locationNote: String?
+    /// Back cover photo in our own Storage (SNX-102); used by the Spines view.
+    public var backCoverUrl: String?
 
     enum CodingKeys: String, CodingKey {
         case id, title, artist, label, year, pressing, format
         case ownerId      = "owner_id"
-        case discogsId    = "discogs_id"
+        case musicBrainzReleaseId = "musicbrainz_release_id"
         case nfcTagHash   = "nfc_tag_hash"
         case mediaGrade   = "media_grade"
         case gradeNotes   = "grade_notes"
@@ -56,12 +59,13 @@ public struct VinylEntry: Codable, Identifiable {
         case editionNotes = "edition_notes"
         case sleeveGrade  = "sleeve_grade"
         case locationNote = "location_note"
+        case backCoverUrl = "back_cover_url"
     }
     
     public init(
         id: String = UUID().uuidString,
         ownerId: String,
-        discogsId: String? = nil,
+        musicBrainzReleaseId: String? = nil,
         nfcTagHash: String? = nil,
         title: String,
         artist: String,
@@ -81,11 +85,12 @@ public struct VinylEntry: Codable, Identifiable {
         releaseEdition: ReleaseEdition = .standard,
         editionNotes: String? = nil,
         sleeveGrade: VinylGrade? = nil,
-        locationNote: String? = nil
+        locationNote: String? = nil,
+        backCoverUrl: String? = nil
     ) {
         self.id = id
         self.ownerId = ownerId
-        self.discogsId = discogsId
+        self.musicBrainzReleaseId = musicBrainzReleaseId
         self.nfcTagHash = nfcTagHash
         self.title = title
         self.artist = artist
@@ -106,5 +111,6 @@ public struct VinylEntry: Codable, Identifiable {
         self.editionNotes = editionNotes
         self.sleeveGrade = sleeveGrade
         self.locationNote = locationNote
+        self.backCoverUrl = backCoverUrl
     }
 }

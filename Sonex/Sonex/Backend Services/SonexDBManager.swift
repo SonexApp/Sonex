@@ -5,36 +5,111 @@ import SonexShared
 import Foundation
 import Network
 import CoreLocation
+import CryptoKit
 
 struct UserProfilePayload: Encodable {
     var username: String
     var displayName: String?
     var user_id: String
     var bio: String?
-    var address: String?
+    var neighborhood: String?
+    /// SNX-95: 'collector' or 'business' (client-writable on insert).
+    var accountType: String?
 
     enum CodingKeys: String, CodingKey {
         case username
         case displayName = "display_name"
         case user_id = "user_id"
         case bio = "bio"
-        case address = "address"
+        case neighborhood = "neighborhood"
+        case accountType = "account_type"
     }
 }
 
+/// Fields to change on the signed-in user's profile.
+///
+/// A nil field is left unchanged. To clear a field (e.g. an emptied bio),
+/// name it in `clearedFields`; it's then sent as an explicit `null` (BUG-03).
+/// Only these columns are client-writable (`20261116000700_bug03_users_update`).
 struct ProfileUpdatePayload: Codable {
     var username: String?
     var displayName: String?
     var avatarUrl: String?
     var bio: String?
-    var address: String?
+    var neighborhood: String?
+    /// SNX-95: 'collector' or 'business'; nil leaves it unchanged.
+    var accountType: String?
+    var clearedFields: Set<CodingKeys> = []
 
-    enum CodingKeys: String, CodingKey {
+    enum CodingKeys: String, CodingKey, Codable {
         case username
         case displayName = "display_name"
         case avatarUrl  = "avatar_url"
         case bio
-        case address
+        case neighborhood
+        case accountType = "account_type"
+    }
+
+    init(username: String? = nil, displayName: String? = nil, avatarUrl: String? = nil,
+         bio: String? = nil, neighborhood: String? = nil, accountType: String? = nil,
+         clearedFields: Set<CodingKeys> = []) {
+        self.username = username
+        self.displayName = displayName
+        self.avatarUrl = avatarUrl
+        self.bio = bio
+        self.neighborhood = neighborhood
+        self.accountType = accountType
+        self.clearedFields = clearedFields
+    }
+
+    /// Builds a payload from an edit form: empty text clears the field.
+    static func fromForm(username: String, displayName: String, bio: String, neighborhood: String,
+                         accountType: AccountType? = nil) -> ProfileUpdatePayload {
+        func value(_ text: String, _ key: CodingKeys, into cleared: inout Set<CodingKeys>) -> String? {
+            let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty { cleared.insert(key); return nil }
+            return trimmed
+        }
+        var cleared: Set<CodingKeys> = []
+        let name = value(displayName, .displayName, into: &cleared)
+        let bioValue = value(bio, .bio, into: &cleared)
+        let neighborhoodValue = value(neighborhood, .neighborhood, into: &cleared)
+        return ProfileUpdatePayload(
+            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+            displayName: name, bio: bioValue, neighborhood: neighborhoodValue,
+            accountType: accountType?.rawValue, clearedFields: cleared)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        func put(_ value: String?, _ key: CodingKeys) throws {
+            if let value { try c.encode(value, forKey: key) }
+            else if clearedFields.contains(key) { try c.encodeNil(forKey: key) }
+        }
+        try put(username, .username)
+        try put(displayName, .displayName)
+        try put(avatarUrl, .avatarUrl)
+        try put(bio, .bio)
+        try put(neighborhood, .neighborhood)
+        try put(accountType, .accountType) // SNX-95
+    }
+
+    /// Decodes a queued offline update; an explicit `null` means "clear".
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        var cleared: Set<CodingKeys> = []
+        func get(_ key: CodingKeys) throws -> String? {
+            guard c.contains(key) else { return nil }
+            if try c.decodeNil(forKey: key) { cleared.insert(key); return nil }
+            return try c.decode(String.self, forKey: key)
+        }
+        username = try get(.username)
+        displayName = try get(.displayName)
+        avatarUrl = try get(.avatarUrl)
+        bio = try get(.bio)
+        neighborhood = try get(.neighborhood)
+        accountType = try get(.accountType) // SNX-95
+        clearedFields = cleared
     }
 }
 
@@ -42,7 +117,7 @@ struct VinylEntryPayload: Codable {
     var ownerId: String
     var title: String
     var artist: String
-    var discogsId: String?
+    var musicBrainzReleaseId: String?
     var nfcTagHash: String?
     var label: String?
     var year: Int?
@@ -64,7 +139,7 @@ struct VinylEntryPayload: Codable {
     enum CodingKeys: String, CodingKey {
         case ownerId      = "owner_id"
         case title, artist
-        case discogsId    = "discogs_id"
+        case musicBrainzReleaseId = "musicbrainz_release_id"
         case nfcTagHash   = "nfc_tag_hash"
         case label, year, pressing, format
         case mediaGrade   = "media_grade"
@@ -79,241 +154,6 @@ struct VinylEntryPayload: Codable {
         case editionNotes = "edition_notes"
         case sleeveGrade  = "sleeve_grade"
         case locationNote = "location_note"
-    }
-}
-
-// MARK: - Image Cache Manager
-@MainActor
-class ImageCacheManager {
-    static let shared = ImageCacheManager()
-    
-    private let memoryCache = NSCache<NSString, UIImage>()
-    private let fileManager = FileManager.default
-    private let cacheDirectory: URL
-    private let maxCacheSize: Int = 100 * 1024 * 1024 // 100MB
-    private let maxCacheAge: TimeInterval = 7 * 24 * 60 * 60 // 7 days
-    
-    private init() {
-        // Create cache directory in Documents folder
-        let documentsDirectory = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first!
-        cacheDirectory = documentsDirectory.appendingPathComponent("ImageCache")
-        
-        // Create cache directory if it doesn't exist
-        try? fileManager.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-        
-        // Configure memory cache
-        memoryCache.countLimit = 100 // Maximum number of images in memory
-        memoryCache.totalCostLimit = 50 * 1024 * 1024 // 50MB memory limit
-        
-        // Clean up old cache on init
-        Task {
-            await cleanupExpiredCache()
-        }
-        
-        // Listen for memory warnings
-        NotificationCenter.default.addObserver(
-            forName: UIApplication.didReceiveMemoryWarningNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            self?.memoryCache.removeAllObjects()
-        }
-    }
-    
-    // MARK: - Public Methods
-    
-    /// Retrieves an image from cache or downloads it if not available
-    func getImage(for url: String) async throws -> UIImage? {
-        // Check memory cache first
-        if let cachedImage = memoryCache.object(forKey: NSString(string: url)) {
-            return cachedImage
-        }
-        
-        // Check disk cache
-        if let diskImage = await loadImageFromDisk(url: url) {
-            // Store in memory cache for faster access
-            memoryCache.setObject(diskImage, forKey: NSString(string: url))
-            return diskImage
-        }
-        
-        // Download and cache the image
-        return try await downloadAndCacheImage(url: url)
-    }
-    
-    /// Preloads an image into cache without returning it
-    func preloadImage(for url: String) {
-        Task {
-            do {
-                _ = try await getImage(for: url)
-            } catch {
-                print("⚠️ [ImageCacheManager] Failed to preload image for URL: \(url) - \(error)")
-            }
-        }
-    }
-    
-    /// Clears all cached images
-    func clearCache() async {
-        memoryCache.removeAllObjects()
-        try? fileManager.removeItem(at: cacheDirectory)
-        try? fileManager.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
-    }
-    
-    /// Gets the current cache size in bytes
-    func getCacheSize() async -> Int {
-        return await calculateDirectorySize(cacheDirectory)
-    }
-    
-    // MARK: - Private Methods
-    
-    private func downloadAndCacheImage(url: String) async throws -> UIImage? {
-        guard let imageURL = URL(string: url) else {
-            throw NSError(domain: "ImageCache", code: 400, userInfo: [NSLocalizedDescriptionKey: "Invalid URL"])
-        }
-        
-        // Download the image
-        let (data, _) = try await URLSession.shared.data(from: imageURL)
-        
-        guard let image = UIImage(data: data) else {
-            throw NSError(domain: "ImageCache", code: 422, userInfo: [NSLocalizedDescriptionKey: "Invalid image data"])
-        }
-        
-        // Save to disk cache
-        await saveImageToDisk(image: image, url: url)
-        
-        // Store in memory cache
-        memoryCache.setObject(image, forKey: NSString(string: url))
-        
-        return image
-    }
-    
-    private func loadImageFromDisk(url: String) async -> UIImage? {
-        let cacheKey = hashString(url)
-        let fileURL = cacheDirectory.appendingPathComponent("\(cacheKey).jpg")
-        
-        guard fileManager.fileExists(atPath: fileURL.path) else {
-            return nil
-        }
-        
-        // Check if file is not too old
-        do {
-            let attributes = try fileManager.attributesOfItem(atPath: fileURL.path)
-            if let modificationDate = attributes[.modificationDate] as? Date,
-               Date().timeIntervalSince(modificationDate) > maxCacheAge {
-                try? fileManager.removeItem(at: fileURL)
-                return nil
-            }
-        } catch {
-            return nil
-        }
-        
-        // Load and return the image
-        guard let data = try? Data(contentsOf: fileURL),
-              let image = UIImage(data: data) else {
-            // Remove corrupted file
-            try? fileManager.removeItem(at: fileURL)
-            return nil
-        }
-        
-        return image
-    }
-    
-    private func saveImageToDisk(image: UIImage, url: String) async {
-        guard let data = image.jpegData(compressionQuality: 0.8) else {
-            return
-        }
-        
-        let cacheKey = hashString(url)
-        let fileURL = cacheDirectory.appendingPathComponent("\(cacheKey).jpg")
-        
-        do {
-            try data.write(to: fileURL)
-        } catch {
-            print("⚠️ [ImageCacheManager] Failed to save image to disk: \(error)")
-        }
-        
-        // Check cache size and cleanup if needed
-        await cleanupCacheIfNeeded()
-    }
-    
-    private func cleanupCacheIfNeeded() async {
-        let currentSize = await calculateDirectorySize(cacheDirectory)
-        
-        if currentSize > maxCacheSize {
-            await cleanupOldestFiles()
-        }
-    }
-    
-    private func cleanupExpiredCache() async {
-        guard let files = try? fileManager.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: [.contentModificationDateKey]) else {
-            return
-        }
-        
-        let now = Date()
-        
-        for fileURL in files {
-            do {
-                let resourceValues = try fileURL.resourceValues(forKeys: [.contentModificationDateKey])
-                if let modificationDate = resourceValues.contentModificationDate,
-                   now.timeIntervalSince(modificationDate) > maxCacheAge {
-                    try fileManager.removeItem(at: fileURL)
-                }
-            } catch {
-                // Remove files we can't read
-                try? fileManager.removeItem(at: fileURL)
-            }
-        }
-    }
-    
-    private func cleanupOldestFiles() async {
-        guard let files = try? fileManager.contentsOfDirectory(at: cacheDirectory, includingPropertiesForKeys: [.contentModificationDateKey, .fileSizeKey]) else {
-            return
-        }
-        
-        // Sort by modification date (oldest first)
-        let sortedFiles = files.compactMap { fileURL -> (URL, Date, Int)? in
-            do {
-                let resourceValues = try fileURL.resourceValues(forKeys: [.contentModificationDateKey, .fileSizeKey])
-                guard let modificationDate = resourceValues.contentModificationDate,
-                      let fileSize = resourceValues.fileSize else {
-                    return nil
-                }
-                return (fileURL, modificationDate, fileSize)
-            } catch {
-                return nil
-            }
-        }.sorted { $0.1 < $1.1 }
-        
-        var currentSize = await calculateDirectorySize(cacheDirectory)
-        let targetSize = maxCacheSize * 3 / 4 // Reduce to 75% of max size
-        
-        for (fileURL, _, fileSize) in sortedFiles {
-            if currentSize <= targetSize {
-                break
-            }
-            
-            try? fileManager.removeItem(at: fileURL)
-            currentSize -= fileSize
-        }
-    }
-    
-    private func calculateDirectorySize(_ directory: URL) async -> Int {
-        guard let files = try? fileManager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.fileSizeKey]) else {
-            return 0
-        }
-        
-        var totalSize = 0
-        for fileURL in files {
-            if let resourceValues = try? fileURL.resourceValues(forKeys: [.fileSizeKey]),
-               let fileSize = resourceValues.fileSize {
-                totalSize += fileSize
-            }
-        }
-        
-        return totalSize
-    }
-    
-    private func hashString(_ string: String) -> String {
-        return String(string.hashValue)
     }
 }
 
@@ -567,9 +407,11 @@ struct PendingOperation: Codable, Identifiable {
 @Observable
 class SonexDBManager {
     static let shared = SonexDBManager()
-    private let supabase: SupabaseClient
-    private let cacheManager = OfflineCacheManager.shared
+    let supabase: SupabaseClient
+     let cacheManager = OfflineCacheManager.shared
     private let imageCacheManager = ImageCacheManager.shared
+    /// Last collection-wide cover prefetch (BUG-33), to run it at most every 10 min.
+    var lastCoverPrefetch: Date?
     private let networkMonitor = NWPathMonitor()
     private let networkQueue = DispatchQueue(label: "NetworkMonitor")
     
@@ -663,9 +505,12 @@ class SonexDBManager {
                 let wasOnline = self?.isOnline ?? false
                 self?.isOnline = path.status == .satisfied
                 
-                // If we just came online, process pending operations
+                // If we just came online (this includes the first update at
+                // launch, since `isOnline` starts false), process pending
+                // operations and make sure every cover is saved for offline.
                 if !wasOnline && self?.isOnline == true {
                     await self?.processPendingOperationsIfOnline()
+                    await self?.prefetchCollectionCovers()
                 }
             }
         }
@@ -869,7 +714,15 @@ class SonexDBManager {
     }
     
     func signOut() async throws {
+        await PushNotifications.shared.signOutCleanup()
         try await supabase.auth.signOut()
+        await clearSessionCache()
+    }
+
+    /// Ends the session on this device only (no server call) and wipes local
+    /// caches. Used after account deletion, when the server session is gone.
+    func endLocalSession() async {
+        try? await supabase.auth.signOut(scope: .local)
         await clearSessionCache()
     }
     
@@ -878,6 +731,9 @@ class SonexDBManager {
     private func updateSessionCache(_ session: Session) async {
         self.currentSession = session
         self.isAuthenticated = true
+        // Whichever comes second, sign-in or the network, starts the cover
+        // prefetch (BUG-33); the other call returns early.
+        Task { await prefetchCollectionCovers() }
     }
     
     /// Clear all cache when user signs out
@@ -895,10 +751,34 @@ class SonexDBManager {
     
     private func checkCurrentSession() async {
         do {
-            let session = try await supabase.auth.session
+            // refreshSession() both reloads the persisted session from the
+            // keychain AND exchanges a near-expired token for a fresh one.
+            // This guarantees the Supabase client's internal store holds a
+            // valid access token before any authenticated request is made,
+            // eliminating the race where requests fire before the async
+            // session restore completes (auth_user: null → 404 on RPCs).
+            let session = try await supabase.auth.refreshSession()
             await updateSessionCache(session)
         } catch {
-            await clearSessionCache()
+            // refreshSession throws if there is no persisted session (i.e. the
+            // user has never signed in or has signed out). Fall back to a
+            // non-refreshing read so we can still detect an existing session
+            // that doesn't need refreshing yet.
+            do {
+                let session = try await supabase.auth.session
+                await updateSessionCache(session)
+            } catch let error as URLError {
+                // Offline launch with an expired access token: the refresh
+                // can't reach the server, but the user is still signed in.
+                // Keep the stored session and every offline cache (covers
+                // included, BUG-33); the token refreshes once back online.
+                print("📱 [checkCurrentSession] Offline, keeping stored session: \(error.code)")
+                if let stored = supabase.auth.currentSession {
+                    await updateSessionCache(stored)
+                }
+            } catch {
+                await clearSessionCache()
+            }
         }
     }
     
@@ -933,7 +813,7 @@ class SonexDBManager {
     }
     
     /// Returns the SonexUser's ID (different from the auth user ID)
-    private func getCurrentSonexUserId() async throws -> String {
+    func getCurrentSonexUserId() async throws -> String {
         let currentUser = try await fetchCurrentUser()
         return currentUser.id
     }
@@ -972,7 +852,8 @@ extension SonexDBManager {
     
     /// Call this immediately after signUp succeeds.
     /// Creates the public profile row and provisions the default Unsorted crate atomically.
-    func createUserProfile(username: String, displayName: String? = nil, bio: String? = nil, address: String? = nil) async throws -> SonexUser {
+    func createUserProfile(username: String, displayName: String? = nil, bio: String? = nil, neighborhood: String? = nil,
+                           accountType: AccountType = .collector) async throws -> SonexUser {
         guard userID != nil else { throw SonexDBError.notAuthenticated }
         
         // If offline, queue the operation
@@ -980,7 +861,8 @@ extension SonexDBManager {
             throw SonexDBError.noNetworkConnection
         }
         
-        let payload = UserProfilePayload(username: username, displayName: displayName, user_id: userID!, bio: bio, address: address)
+        let payload = UserProfilePayload(username: username, displayName: displayName, user_id: userID!, bio: bio, neighborhood: neighborhood,
+                                         accountType: accountType.rawValue) // SNX-95
         
         let user: SonexUser = try await supabase
             .from("users")
@@ -1032,9 +914,13 @@ extension SonexDBManager {
                 if let bio = fields.bio {
                     cachedProfile.bio = bio
                 }
-                if let address = fields.address {
-                    cachedProfile.address = address
+                if let neighborhood = fields.neighborhood {
+                    cachedProfile.neighborhood = neighborhood
                 }
+                if let accountType = fields.accountType { cachedProfile.accountType = accountType } // SNX-95
+                if fields.clearedFields.contains(.displayName) { cachedProfile.displayName = nil }
+                if fields.clearedFields.contains(.bio) { cachedProfile.bio = nil }
+                if fields.clearedFields.contains(.neighborhood) { cachedProfile.neighborhood = nil }
                 await updateUserProfileCache(cachedProfile)
             }
         }
@@ -1043,18 +929,14 @@ extension SonexDBManager {
     private func updateProfileOnServer(_ fields: ProfileUpdatePayload) async throws {
         guard let uid = userID else { throw SonexDBError.notAuthenticated }
         
-        // Perform the update operation
-        try await supabase
-            .from("users")
-            .update(fields)
-            .eq("user_id", value: uid)
-            .execute()
-        
-        // Fetch the updated profile separately to update cache
+        // Update and read the row back in one call. RLS turns a not-allowed
+        // update into "0 rows" rather than an error, which used to look like
+        // a successful save (BUG-03) — .single() makes that an error instead.
         let updatedProfile: SonexUser = try await supabase
             .from("users")
-            .select()
+            .update(fields, returning: .representation)
             .eq("user_id", value: uid)
+            .select()
             .single()
             .execute()
             .value
@@ -1101,7 +983,7 @@ extension SonexDBManager {
     
     // MARK: - Crates Cache Management
     
-    private func clearCratesCache() async {
+    func clearCratesCache() async {
         _cachedCrates = nil
         _cachedCratesWithCounts = nil
         _cratesCacheTimestamp = nil
@@ -1180,7 +1062,7 @@ extension SonexDBManager {
     // MARK: - Vinyl Entries Cache Management
 
     
-    private func clearAllVinylEntriesCache() async {
+    func clearAllVinylEntriesCache() async {
         _cachedVinylEntries.removeAll()
         _vinylEntriesCacheTimestamps.removeAll()
         cacheManager.clearAllVinylEntriesCache()
@@ -1197,41 +1079,10 @@ extension SonexDBManager {
     func createCrate(named name: String, sortOrder: Int = 0, forSale: Bool = false) async throws -> Crate {
         guard userID != nil else { throw SonexDBError.notAuthenticated }
         
-        // If offline, queue the operation and create optimistic crate
-        if !isOnline {
-            let optimisticCrate = Crate(
-                owner_id: try await getCurrentSonexUserId(),
-                name: name,
-                sortOrder: sortOrder,
-                createdAt: ISO8601DateFormatter().string(from: Date()),
-                for_sale: forSale
-            )
-            
-            // Add to cache optimistically
-            var currentCrates = _cachedCrates ?? []
-            currentCrates.append(optimisticCrate)
-            currentCrates.sort { $0.sortOrder < $1.sortOrder }
-            await updateCratesCache(currentCrates)
-            
-            // Queue for server sync
-            struct CreateCratePayload: Codable {
-                let name: String
-                let sortOrder: Int
-                let forSale: Bool
-                let tempId: String
-            }
-            
-            if let data = try? JSONEncoder().encode(CreateCratePayload(name: name, sortOrder: sortOrder, forSale: forSale, tempId: optimisticCrate.id)) {
-                let operation = PendingOperation(
-                    type: .createCrate,
-                    timestamp: Date(),
-                    data: data
-                )
-                cacheManager.addPendingOperation(operation)
-            }
-            
-            return optimisticCrate
-        }
+        // Offline is read-only (D-26: only the collection list and covers work
+        // offline). Creating a crate used to be queued and reported as success,
+        // so the user saw no error (device test, Nov 19); now it says why.
+        guard isOnline else { throw SonexDBError.noNetworkConnection }
         
         let sonexUserId = try await getCurrentSonexUserId()
         
@@ -1253,6 +1104,9 @@ extension SonexDBManager {
         
         // Invalidate cache when a new crate is created
         await clearCratesCache()
+        // BUG-60: collectionDidChange (plus userStatsDidChange) so the crate
+        // lists reload, not only the profile counts.
+        notifyCollectionChanged()
         
         return newCrate
     }
@@ -1297,6 +1151,7 @@ extension SonexDBManager {
             
             // Invalidate cache when a crate is deleted
             await clearCratesCache()
+            notifyCollectionChanged() // BUG-60: crate lists reload too
             
             print("🗑️ [deleteCrate] Crate deletion completed successfully")
             
@@ -1526,10 +1381,6 @@ extension SonexDBManager {
             print("🖼️ [preloadUserData] Preloading cover art images...")
             await preloadCoverArtForAllCrates(cratesWithCounts.map { $0.asCrate })
             
-            // 6. Preload discover posts for better discover tab experience
-            print("🗺️ [preloadUserData] Preloading discover posts...")
-            await preloadDiscoverData()
-            
             print("✅ [preloadUserData] Successfully preloaded all user data")
             
         } catch {
@@ -1538,17 +1389,6 @@ extension SonexDBManager {
         }
     }
     
-    /// Preloads discover posts for better initial experience
-    private func preloadDiscoverData() async {
-        do {
-            // Fetch a small initial set of discover posts without location filtering
-            let posts = try await fetchDiscoverPosts(near: nil, radius: 50000) // 50km radius
-            print("🗺️ [preloadDiscoverData] Successfully preloaded \(posts.count) discover posts")
-        } catch {
-            print("⚠️ [preloadDiscoverData] Failed to preload discover posts (non-critical): \(error)")
-            // Don't throw here as this is not critical for app functionality
-        }
-    }
     
     /// Helper function to fetch crates with counts from database
     private func fetchCratesWithCountsFromDB(sonexUserId: String) async throws -> [CrateWithCount] {
@@ -1788,46 +1628,34 @@ extension SonexDBManager {
             )
         }
         
-        print("🌐 [fetchUserStats] Online - fetching comprehensive stats")
-        
+        let sonexUserId = try await getCurrentSonexUserId()
+        return try await loadUserStats(userId: sonexUserId, recordsCount: { try await self.fetchTotalUserRecords() })
+    }
+
+    /// Shared stats loader for any user. "Exchanges" counts completed swaps only.
+    private func loadUserStats(userId: String, recordsCount: () async throws -> Int) async throws -> UserStats {
+        async let crates    = fetchCratesCount(userId: userId)
+        async let following = fetchFollowingCount(userId: userId)
+        async let followers = fetchFollowersCount(userId: userId)
+        async let exchanges = fetchExchangesCount(userId: userId)
+        let records = try await recordsCount()
+
         do {
-            let sonexUserId = try await getCurrentSonexUserId()
-            print("👤 [fetchUserStats] Sonex user ID: \(sonexUserId)")
-            
-            // Fetch all stats concurrently for better performance
-            async let cratesTask = fetchCratesCount(userId: sonexUserId)
-            async let followingTask = fetchFollowingCount(userId: sonexUserId)
-            async let followersTask = fetchFollowersCount(userId: sonexUserId)
-            async let exchangesTask = fetchExchangesCount(userId: sonexUserId)
-            async let recordsTask = fetchTotalUserRecords()
-            
-            let (cratesCount, followingCount, followersCount, exchangesCount, recordsCount) = try await (
-                cratesTask, followingTask, followersTask, exchangesTask, recordsTask
+            return try await UserStats(
+                cratesCount: crates,
+                followingCount: following,
+                followersCount: followers,
+                exchangesCount: exchanges,
+                totalRecordsCount: records
             )
-            
-            let stats = UserStats(
-                cratesCount: cratesCount,
-                followingCount: followingCount,
-                followersCount: followersCount,
-                exchangesCount: exchangesCount,
-                totalRecordsCount: recordsCount
-            )
-            
-            print("✅ [fetchUserStats] Successfully fetched user stats:")
-            print("   - Crates: \(stats.cratesCount)")
-            print("   - Following: \(stats.followingCount)")
-            print("   - Followers: \(stats.followersCount)")
-            print("   - Exchanges: \(stats.exchangesCount)")
-            print("   - Total Records: \(stats.totalRecordsCount)")
-            
-            return stats
-            
         } catch {
-            print("❌ [fetchUserStats] Failed to fetch user stats: \(error)")
+            #if DEBUG
+            print("❌ [loadUserStats] Failed to fetch stats: \(error)")
+            #endif
             throw error
         }
     }
-    
+
     /// Fetches the count of crates for a specific user
     private func fetchCratesCount(userId: String) async throws -> Int {
         let result: [CountResult] = try await supabase
@@ -1846,7 +1674,7 @@ extension SonexDBManager {
             .from("friendships")
             .select("count", head: false, count: .exact)
             .eq("requester_id", value: userId)
-            .in("status", value: ["following", "accepted"]) // Include legacy "accepted" status
+            .in("status", values: ["following", "accepted"]) // Include legacy "accepted" status
             .execute()
             .value
         
@@ -1859,35 +1687,20 @@ extension SonexDBManager {
             .from("friendships")
             .select("count", head: false, count: .exact)
             .eq("addressee_id", value: userId)
-            .in("status", value: ["following", "accepted"]) // Include legacy "accepted" status
+            .in("status", values: ["following", "accepted"]) // Include legacy "accepted" status
             .execute()
             .value
         
         return result.first?.count ?? 0
     }
     
-    /// Fetches the count of exchanges (both as buyer and seller) for the current user
+    /// Number of completed swaps for any user. Exchange rows are private to their
+    /// participants, so this goes through an aggregate-only database function.
     private func fetchExchangesCount(userId: String) async throws -> Int {
-        // Count as seller
-        let sellerResult: [CountResult] = try await supabase
-            .from("exchanges")
-            .select("count", head: false, count: .exact)
-            .eq("seller_id", value: userId)
+        try await supabase
+            .rpc("completed_swap_count", params: ["p_user_id": userId])
             .execute()
             .value
-        
-        // Count as buyer
-        let buyerResult: [CountResult] = try await supabase
-            .from("exchanges")
-            .select("count", head: false, count: .exact)
-            .eq("buyer_id", value: userId)
-            .execute()
-            .value
-        
-        let sellerCount = sellerResult.first?.count ?? 0
-        let buyerCount = buyerResult.first?.count ?? 0
-        
-        return sellerCount + buyerCount
     }
     
     /// Fetches the total number of vinyl records for a specific user
@@ -1959,13 +1772,13 @@ extension SonexDBManager {
                         display_name,
                         avatar_url,
                         bio,
-                        address,
+                        neighborhood,
                         created_at,
                         is_signature
                     )
                 """)
                 .eq("requester_id", value: sonexUserId)
-                .in("status", value: ["following", "accepted"])
+                .in("status", values: ["following", "accepted"])
                 .order("created_at", ascending: false)
                 .execute()
             
@@ -2035,13 +1848,13 @@ extension SonexDBManager {
                         display_name,
                         avatar_url,
                         bio,
-                        address,
+                        neighborhood,
                         created_at,
                         is_signature
                     )
                 """)
                 .eq("addressee_id", value: sonexUserId)
-                .in("status", value: ["following", "accepted"])
+                .in("status", values: ["following", "accepted"])
                 .order("created_at", ascending: false)
                 .execute()
             
@@ -2079,98 +1892,6 @@ extension SonexDBManager {
         }
     }
     
-    /// Fetches the exchange history for the current user
-    func fetchExchangeHistory() async throws -> [ExchangeSummary] {
-        print("💱 [fetchExchangeHistory] Fetching exchange history")
-        
-        guard userID != nil else { 
-            print("❌ [fetchExchangeHistory] Not authenticated - userID is nil")
-            throw SonexDBError.notAuthenticated 
-        }
-        
-        guard isOnline else {
-            print("📱 [fetchExchangeHistory] Offline - cannot fetch exchange history")
-            throw SonexDBError.noNetworkConnection
-        }
-        
-        do {
-            let sonexUserId = try await getCurrentSonexUserId()
-            print("👤 [fetchExchangeHistory] Sonex user ID: \(sonexUserId)")
-            
-            // Fetch exchanges where user is either seller or buyer
-            let response = try await supabase
-                .from("exchanges")
-                .select("""
-                    id,
-                    seller_id,
-                    buyer_id,
-                    record_ids,
-                    total_price,
-                    status,
-                    completed_at,
-                    seller:users!exchanges_seller_id_fkey(
-                        id,
-                        user_id,
-                        username,
-                        display_name,
-                        avatar_url,
-                        bio,
-                        address,
-                        created_at
-                    ),
-                    buyer:users!exchanges_buyer_id_fkey(
-                        id,
-                        user_id,
-                        username,
-                        display_name,
-                        avatar_url,
-                        bio,
-                        address,
-                        created_at
-                    )
-                """)
-                .or("seller_id.eq.\(sonexUserId),buyer_id.eq.\(sonexUserId)")
-                .order("completed_at", ascending: false, nullsFirst: false)
-                .order("id", ascending: false)
-                .execute()
-            
-            // Parse the response manually since we're dealing with nested data
-            let data = response.data
-            
-            let decoder = JSONDecoder()
-            let exchangeResponses = try decoder.decode([ExchangeWithUsers].self, from: data)
-            
-            print("✅ [fetchExchangeHistory] Successfully fetched \(exchangeResponses.count) exchanges")
-            
-            // Convert to ExchangeSummary objects
-            let exchangeSummaries = exchangeResponses.compactMap { response -> ExchangeSummary? in
-                let isSellerInExchange = response.sellerId == sonexUserId
-                let otherUser = isSellerInExchange ? response.buyer : response.seller
-                
-                guard let otherUser = otherUser else {
-                    print("⚠️ [fetchExchangeHistory] Missing user data for exchange \(response.id)")
-                    return nil
-                }
-                
-                return ExchangeSummary(
-                    id: response.id,
-                    otherUser: otherUser,
-                    recordCount: response.recordIds?.count ?? 0,
-                    totalPrice: response.totalPrice,
-                    status: response.status,
-                    isSellerInExchange: isSellerInExchange,
-                    completedAt: response.completedAt
-                )
-            }
-            
-            print("✅ [fetchExchangeHistory] Converted to \(exchangeSummaries.count) ExchangeSummary objects")
-            return exchangeSummaries
-            
-        } catch {
-            print("❌ [fetchExchangeHistory] Failed to fetch exchange history: \(error)")
-            throw error
-        }
-    }
     
     /// Fetches a user by their ID (not auth user ID, but Sonex user ID)
     func fetchUserById(_ userId: String) async throws -> SonexUser {
@@ -2256,17 +1977,27 @@ extension SonexDBManager {
         
         do {
             let currentSonexUserId = try await getCurrentSonexUserId()
-            
-            // Search for users by username or display name
-            // Using ilike for case-insensitive matching
-            let users: [SonexUser] = try await supabase
+
+            // Characters with meaning in a PostgREST filter can't come from user
+            // text, or a search like "a,b" would change the query itself.
+            let safe = String(query.unicodeScalars.filter {
+                CharacterSet.alphanumerics.contains($0) || " ._-'".unicodeScalars.contains($0)
+            }).trimmingCharacters(in: .whitespaces)
+            guard safe.count >= 2 else { return [] }
+
+            // Username or display name, case-insensitive. Excludes yourself
+            // (by users.id — the old check compared it with the auth id) and
+            // anyone on either side of a block (SNX-29).
+            let hidden = await hiddenUserIds()
+            let matches: [SonexUser] = try await supabase
                 .from("users")
                 .select("*")
-                .or("username.ilike.%\(query)%,display_name.ilike.%\(query)%")
-                .neq("user_id", value: currentSonexUserId) // Exclude current user
-                .limit(limit)
+                .or("username.ilike.*\(safe)*,display_name.ilike.*\(safe)*")
+                .neq("id", value: currentSonexUserId)
+                .limit(limit + hidden.count)
                 .execute()
                 .value
+            let users = Array(matches.filter { !hidden.contains($0.id) }.prefix(limit))
             
             print("✅ [searchUsers] Found \(users.count) users matching query")
             return users
@@ -2291,32 +2022,9 @@ extension SonexDBManager {
             throw SonexDBError.noNetworkConnection
         }
         
-        do {
-            async let cratesCount = fetchCratesCount(userId: userId)
-            async let followingCount = fetchFollowingCount(userId: userId)
-            async let followersCount = fetchFollowersCount(userId: userId)
-            async let exchangesCount = fetchExchangesCount(userId: userId)
-            async let totalRecordsCount = fetchTotalRecordsForUser(userId)
-            
-            let (crates, following, followers, exchanges, totalRecords) = try await (cratesCount, followingCount, followersCount, exchangesCount, totalRecordsCount)
-            
-            let userStats = UserStats(
-                cratesCount: crates,
-                followingCount: following,
-                followersCount: followers,
-                exchangesCount: exchanges,
-                totalRecordsCount: totalRecords
-            )
-            
-            print("✅ [fetchUserStats] Successfully fetched stats for user")
-            return userStats
-            
-        } catch {
-            print("❌ [fetchUserStats] Failed to fetch user stats: \(error)")
-            throw error
-        }
+        return try await loadUserStats(userId: userId, recordsCount: { try await self.fetchTotalRecordsForUser(userId) })
     }
-    
+
     /// Follows a user (creates a friendship relationship)
     func followUser(userId: String) async throws {
         print("➕ [followUser] Starting to follow user: \(userId)")
@@ -2355,6 +2063,7 @@ extension SonexDBManager {
                         .eq("id", value: existing.id.uuidString)
                         .execute()
                     print("✅ [followUser] Updated declined friendship to following")
+                    notifyProfileStatsChanged(followGraphChanged: true, otherUserId: userId)
                 }
                 return
             }
@@ -2378,6 +2087,7 @@ extension SonexDBManager {
                 .execute()
             
             print("✅ [followUser] Successfully created follow relationship")
+            notifyProfileStatsChanged(followGraphChanged: true, otherUserId: userId)
             
         } catch {
             print("❌ [followUser] Failed to follow user: \(error)")
@@ -2412,6 +2122,7 @@ extension SonexDBManager {
                 .execute()
             
             print("✅ [unfollowUser] Successfully unfollowed user")
+            notifyProfileStatsChanged(followGraphChanged: true, otherUserId: userId)
             
         } catch {
             print("❌ [unfollowUser] Failed to unfollow user: \(error)")
@@ -2455,6 +2166,7 @@ extension SonexDBManager {
                     .eq("id", value: existingRSVP.id)
                     .execute()
                 print("✅ [createRSVP] Updated existing RSVP")
+                notifyProfileStatsChanged() // BUG-53: Profile's My RSVPs reloads
             } else {
                 // Create new RSVP
                 struct RSVPPayload: Codable {
@@ -2468,6 +2180,7 @@ extension SonexDBManager {
                     .insert(RSVPPayload(event_id: eventId, user_id: sonexUserId, status: status.rawValue))
                     .execute()
                 print("✅ [createRSVP] Created new RSVP")
+                notifyProfileStatsChanged() // BUG-53: Profile's My RSVPs reloads
             }
             
         } catch {
@@ -2571,6 +2284,7 @@ extension SonexDBManager {
                 .execute()
             
             print("✅ [removeRSVP] Successfully removed RSVP")
+            notifyProfileStatsChanged() // BUG-53: Profile's My RSVPs reloads
             
         } catch {
             print("❌ [removeRSVP] Failed to remove RSVP: \(error)")
@@ -2597,9 +2311,11 @@ extension SonexDBManager {
             
             let posts: [DiscoverPost] = try await supabase
                 .from("discover_posts")
-                .select()
+                .select(DiscoverPost.selectWithLocation)
                 .eq("author_id", value: sonexUserId)
                 .eq("active", value: true)
+                // Expired posts drop off the profile (owner, Nov 20).
+                .or("expires_at.is.null,expires_at.gt.\(Date().ISO8601Format())")
                 .order("created_at", ascending: false)
                 .limit(20)
                 .execute()
@@ -2651,7 +2367,10 @@ extension SonexDBManager {
                         active,
                         created_at,
                         expires_at,
-                        crate_id
+                        starts_at,
+                        crate_id,
+                        record_id,
+                        discover_post_locations(address, latitude, longitude)
                     )
                 """)
                 .eq("user_id", value: sonexUserId)
@@ -2665,8 +2384,9 @@ extension SonexDBManager {
             let rsvpResponses = try decoder.decode([RSVPWithDiscoverPost].self, from: data)
             
             // Convert to DiscoverPostWithRSVP objects
+            // Upcoming and ongoing only, soonest first (owner, Nov 20).
             let postsWithRSVPs = rsvpResponses.compactMap { response -> DiscoverPostWithRSVP? in
-                guard let post = response.discoverPost else { return nil }
+                guard let post = response.discoverPost, !post.isExpired() else { return nil }
                 
                 return DiscoverPostWithRSVP(
                     post: post,
@@ -2676,7 +2396,9 @@ extension SonexDBManager {
             }
             
             print("✅ [fetchUserRSVPDiscoverPosts] Fetched \(postsWithRSVPs.count) RSVP discover posts")
-            return postsWithRSVPs
+            return postsWithRSVPs.sorted {
+                ($0.post.startDate ?? $0.post.endDate ?? .distantFuture) < ($1.post.startDate ?? $1.post.endDate ?? .distantFuture)
+            }
             
         } catch {
             print("❌ [fetchUserRSVPDiscoverPosts] Failed to fetch RSVP discover posts: \(error)")
@@ -2701,9 +2423,10 @@ extension SonexDBManager {
         do {
             let posts: [DiscoverPost] = try await supabase
                 .from("discover_posts")
-                .select()
+                .select(DiscoverPost.selectWithLocation)
                 .eq("author_id", value: userId)
                 .eq("active", value: true)
+                .or("expires_at.is.null,expires_at.gt.\(Date().ISO8601Format())")
                 .order("created_at", ascending: false)
                 .limit(20)
                 .execute()
@@ -2754,7 +2477,7 @@ extension SonexDBManager {
                     id,
                     status,
                     created_at,
-                    discover_post:discover_posts(*)
+                    discover_post:discover_posts(*, discover_post_locations(address, latitude, longitude))
                 """)
                 .eq("user_id", value: targetUser.id)
                 .order("created_at", ascending: false)
@@ -2763,8 +2486,9 @@ extension SonexDBManager {
                 .value
             
             // Convert to DiscoverPostWithRSVP objects
+            // Upcoming and ongoing only, soonest first (owner, Nov 20).
             let postsWithRSVPs = rsvpResponses.compactMap { response -> DiscoverPostWithRSVP? in
-                guard let post = response.discoverPost else { return nil }
+                guard let post = response.discoverPost, !post.isExpired() else { return nil }
                 
                 return DiscoverPostWithRSVP(
                     post: post,
@@ -2774,7 +2498,9 @@ extension SonexDBManager {
             }
             
             print("✅ [fetchUserRSVPDiscoverPosts] Fetched \(postsWithRSVPs.count) RSVP discover posts for user")
-            return postsWithRSVPs
+            return postsWithRSVPs.sorted {
+                ($0.post.startDate ?? $0.post.endDate ?? .distantFuture) < ($1.post.startDate ?? $1.post.endDate ?? .distantFuture)
+            }
             
         } catch {
             print("❌ [fetchUserRSVPDiscoverPosts] Failed to fetch RSVP discover posts for user: \(error)")
@@ -2784,168 +2510,10 @@ extension SonexDBManager {
 
     // MARK: - Discover Posts
     
-    /// Fetches discover posts near a location with tiered restrictions based on user signature status
-    func fetchDiscoverPosts(near location: SonexShared.SonexLocation? = nil, radius: Double = 1000000) async throws -> [DiscoverPost] {
-        print("🗺️ [fetchDiscoverPosts] Fetching discover posts")
-        
-        guard userID != nil else { 
-            print("❌ [fetchDiscoverPosts] Not authenticated - userID is nil")
-            throw SonexDBError.notAuthenticated 
-        }
-        
-        // If offline, return empty array (could cache these in the future)
-        guard isOnline else { 
-            print("📱 [fetchDiscoverPosts] Offline - returning empty array")
-            return []
-        }
-        
-        print("🌐 [fetchDiscoverPosts] Online - fetching from database")
-        
-        do {
-            // Get user's signature status to determine filtering
-            let currentUser = try await fetchCurrentUser()
-            let effectiveRadius = currentUser.isSignature ? radius : min(radius, 10000) // 10km max for free users
-            
-            print("👤 [fetchDiscoverPosts] User signature status: \(currentUser.isSignature ? "Premium" : "Free")")
-            print("📏 [fetchDiscoverPosts] Using radius: \(effectiveRadius)m")
-            
-            let posts: [DiscoverPost] = try await supabase
-                .from("discover_posts")
-                .select()
-                .eq("active", value: true)
-                .order("created_at", ascending: false)
-                .limit(currentUser.isSignature ? 200 : 50) // More posts for signature users
-                .execute()
-                .value
-            
-            print("✅ [fetchDiscoverPosts] Successfully fetched \(posts.count) discover posts")
-            
-            // Filter by location if provided (client-side filtering for simplicity)
-            if let location = location {
-                let filteredPosts = posts.filter { post in
-                    // Check if post has latitude and longitude
-                    guard let postLatitude = post.latitude,
-                          let postLongitude = post.longitude else { 
-                        return false 
-                    }
-                    
-                    // Convert to SonexLocation for distance calculation
-                    let postLocation = SonexShared.SonexLocation(
-                        latitude: postLatitude,
-                        longitude: postLongitude
-                    )
-                    
-                    let distance = calculateDistance(
-                        from: location,
-                        to: postLocation
-                    )
-                    return distance <= effectiveRadius
-                }
-                print("🎯 [fetchDiscoverPosts] Filtered to \(filteredPosts.count) posts within \(effectiveRadius)m")
-                return filteredPosts
-            }
-            
-            return posts
-            
-        } catch {
-            print("❌ [fetchDiscoverPosts] Failed to fetch discover posts: \(error)")
-            if let localizedError = error as? LocalizedError {
-                print("❌ [fetchDiscoverPosts] Localized error description: \(localizedError.errorDescription ?? "No description")")
-            }
-            throw error
-        }
-    }
-    
-    /// Fetches discover posts filtered by type (signature users only)
-    func fetchDiscoverPosts(near location: SonexShared.SonexLocation? = nil, radius: Double = 1000000, types: [DiscoverPostType]? = nil) async throws -> [DiscoverPost] {
-        print("🗺️ [fetchDiscoverPosts] Fetching discover posts with type filtering")
-        
-        guard userID != nil else { 
-            print("❌ [fetchDiscoverPosts] Not authenticated - userID is nil")
-            throw SonexDBError.notAuthenticated 
-        }
-        
-        // If offline, return empty array (could cache these in the future)
-        guard isOnline else { 
-            print("📱 [fetchDiscoverPosts] Offline - returning empty array")
-            return []
-        }
-        
-        print("🌐 [fetchDiscoverPosts] Online - fetching from database with type filtering")
-        
-        do {
-            // Get user's signature status to determine filtering capabilities
-            let currentUser = try await fetchCurrentUser()
-            
-            // Only signature users can filter by type
-            if !currentUser.isSignature && types != nil {
-                print("⚠️ [fetchDiscoverPosts] Free user attempted type filtering - ignoring filter")
-            }
-            
-            let effectiveRadius = currentUser.isSignature ? radius : min(radius, 10000) // 10km max for free users
-            let shouldFilterByTypes = currentUser.isSignature && types != nil
-            
-            print("👤 [fetchDiscoverPosts] User signature status: \(currentUser.isSignature ? "Premium" : "Free")")
-            print("📏 [fetchDiscoverPosts] Using radius: \(effectiveRadius)m")
-            print("🏷️ [fetchDiscoverPosts] Type filtering enabled: \(shouldFilterByTypes)")
-            
-            var query = supabase
-                .from("discover_posts")
-                .select()
-                .eq("active", value: true)
-            
-            // Add type filtering for signature users
-            if shouldFilterByTypes, let types = types, !types.isEmpty {
-                let typeValues = types.map { $0.rawValue }
-                query = query.in("type", value: typeValues)
-                print("🎯 [fetchDiscoverPosts] Filtering by types: \(typeValues)")
-            }
-            
-            let posts: [DiscoverPost] = try await query
-                .order("created_at", ascending: false)
-                .limit(currentUser.isSignature ? 200 : 50) // More posts for signature users
-                .execute()
-                .value
-            
-            print("✅ [fetchDiscoverPosts] Successfully fetched \(posts.count) discover posts")
-            
-            // Filter by location if provided (client-side filtering for simplicity)
-            if let location = location {
-                let filteredPosts = posts.filter { post in
-                    // Check if post has latitude and longitude
-                    guard let postLatitude = post.latitude,
-                          let postLongitude = post.longitude else { 
-                        return false 
-                    }
-                    
-                    // Convert to SonexLocation for distance calculation
-                    let postLocation = SonexShared.SonexLocation(
-                        latitude: postLatitude,
-                        longitude: postLongitude
-                    )
-                    
-                    let distance = calculateDistance(
-                        from: location,
-                        to: postLocation
-                    )
-                    return distance <= effectiveRadius
-                }
-                print("🎯 [fetchDiscoverPosts] Filtered to \(filteredPosts.count) posts within \(effectiveRadius)m")
-                return filteredPosts
-            }
-            
-            return posts
-            
-        } catch {
-            print("❌ [fetchDiscoverPosts] Failed to fetch discover posts: \(error)")
-            if let localizedError = error as? LocalizedError {
-                print("❌ [fetchDiscoverPosts] Localized error description: \(localizedError.errorDescription ?? "No description")")
-            }
-            throw error
-        }
-    }
-    
-    /// Creates a new discover post
+    /// Creates a new Discover post. For crate drops, the user's For Sale crate
+    /// is linked automatically. Exact locations of private types (crate drops,
+    /// scouting, collection sales) are moved server-side into the author-only
+    /// `discover_post_locations` table (SNX-27).
     func createDiscoverPost(
         type: DiscoverPostType,
         title: String? = nil,
@@ -2953,219 +2521,23 @@ extension SonexDBManager {
         location: SonexShared.SonexLocation,
         address: String? = nil,
         metadata: [String: SonexShared.AnyCodable]? = nil,
-        expiresAt: Date? = nil
+        expiresAt: Date? = nil,
+        startsAt: Date? = nil,
+        recordId: String? = nil
     ) async throws -> DiscoverPost {
-        print("📝 [createDiscoverPost] Creating discover post of type: \(type.rawValue)")
-        var crateId : String?  = nil
-        guard let uid = userID else {
-            print("❌ [createDiscoverPost] Not authenticated - userID is nil")
-            throw SonexDBError.notAuthenticated 
+        guard userID != nil else { throw SonexDBError.notAuthenticated }
+        guard isOnline else { throw SonexDBError.noNetworkConnection }
+
+        let sonexUserId = try await getCurrentSonexUserId()
+        var finalMetadata = metadata
+        var crateId: String?
+        if type == .crateDrop {
+            let forSaleCrateId = try await resolveForSaleCrateId()
+            crateId = forSaleCrateId
+            finalMetadata = (finalMetadata ?? [:]).merging(["crate_id": SonexShared.AnyCodable(forSaleCrateId)]) { $1 }
         }
-        
-        guard isOnline else {
-            print("❌ [createDiscoverPost] Cannot create post while offline")
-            throw SonexDBError.noNetworkConnection
-        }
-        
-        print("🌐 [createDiscoverPost] Online mode - creating in database")
-        
-        do {
-            let sonexUserId = try await getCurrentSonexUserId()
-            print("👤 [createDiscoverPost] Sonex user ID: \(sonexUserId)")
-            
-            // Prepare metadata and add For Sale crate ID if this is a crate drop
-            var finalMetadata = metadata
-            
-            if type == .crateDrop {
-                print("📦 [createDiscoverPost] Crate drop detected - adding For Sale crate ID to metadata")
-                do {
-                    let forSaleCrateId = try await resolveForSaleCrateId()
-                    crateId = forSaleCrateId
-                    print("📦 [createDiscoverPost] For Sale crate ID: \(forSaleCrateId)")
-                    
-                    // Initialize metadata if it's nil
-                    if finalMetadata == nil {
-                        finalMetadata = [:]
-                    }
-                    
-                    // Add the crate_id to metadata
-                    finalMetadata?["crate_id"] = SonexShared.AnyCodable(forSaleCrateId)
-                    
-                    print("✅ [createDiscoverPost] Added For Sale crate ID to metadata")
-                    
-                } catch {
-                    print("⚠️ [createDiscoverPost] Failed to resolve For Sale crate ID: \(error)")
-                    // Continue without the crate ID rather than failing the entire operation
-                }
-            }
-            
-            // First, try the RPC approach (most reliable for PostGIS)
-//            let success = await tryCreateDiscoverPostWithRPC(
-//                sonexUserId: sonexUserId,
-//                type: type,
-//                title: title,
-//                description: description,
-//                location: location,
-//                address: address,
-//                metadata: finalMetadata,
-//                expiresAt: expiresAt
-//            )
-//            
-//            if let post = success {
-//                return post
-//            }
-            
-            // Fallback to direct insertion approach
-            return try await createDiscoverPostDirect(
-                sonexUserId: sonexUserId,
-                type: type,
-                title: title,
-                description: description,
-                location: location,
-                address: address,
-                metadata: finalMetadata,
-                expiresAt: expiresAt,
-                crateId: crateId
-            )
-            
-        } catch {
-            print("❌ [createDiscoverPost] Failed to create discover post: \(error)")
-            if let localizedError = error as? LocalizedError {
-                print("❌ [createDiscoverPost] Localized error description: \(localizedError.errorDescription ?? "No description")")
-            }
-            throw error
-        }
-    }
-    
-    // MARK: - Helper Methods for Discover Post Creation
-    
-//    /// Try creating discover post using RPC function (recommended for PostGIS)
-//    private func tryCreateDiscoverPostWithRPC(
-//        sonexUserId: String,
-//        type: DiscoverPostType,
-//        title: String?,
-//        description: String?,
-//        location: SonexShared.SonexLocation,
-//        address: String?,
-//        metadata: [String: SonexShared.AnyCodable]?,
-//        expiresAt: Date?
-//    ) async -> DiscoverPost? {
-//        
-//        print("🔄 [tryCreateDiscoverPostWithRPC] Attempting RPC creation")
-//        
-//        do {
-//            // Format the expires_at date in ISO8601 format if provided
-//            let expiresAtString: String? = expiresAt?.ISO8601Format()
-//            
-//            let rpcParams = CreateDiscoverPostRPCParams(
-//                p_author_id: sonexUserId,
-//                p_type: type.rawValue,
-//                p_latitude: location.latitude,
-//                p_longitude: location.longitude,
-//                p_title: title,
-//                p_description: description,
-//                p_address: address,
-//                p_metadata: metadata,
-//                p_expires_at: expiresAtString
-//            )
-//            
-//            print("📄 [tryCreateDiscoverPostWithRPC] RPC parameters created")
-//            
-//            // Call the RPC function with properly typed parameters
-//            let response = try await supabase
-//                .rpc("create_discover_post", params: rpcParams)
-//                .execute()
-//            
-//            // Parse the response as DiscoverPost
-//            let newPost: DiscoverPost = response.value
-//            
-//            print("✅ [tryCreateDiscoverPostWithRPC] Successfully created discover post with RPC")
-//            return newPost
-//            
-//        } catch {
-//            print("⚠️ [tryCreateDiscoverPostWithRPC] RPC method failed with error: \(error)")
-//            
-//            // Log more detailed error information for debugging
-//            if let localizedError = error as? LocalizedError {
-//                print("⚠️ [tryCreateDiscoverPostWithRPC] Error description: \(localizedError.errorDescription ?? "Unknown error")")
-//            }
-//            
-//            // Check if it's a specific Supabase or network error
-//            if error.localizedDescription.contains("function") || 
-//               error.localizedDescription.contains("rpc") ||
-//               error.localizedDescription.contains("procedure") {
-//                print("⚠️ [tryCreateDiscoverPostWithRPC] RPC function might not exist or has parameter mismatch")
-//            }
-//            
-//            return nil
-//        }
-//    }
-    
-    /// Direct insertion method as fallback
-    private func createDiscoverPostDirect(
-        sonexUserId: String,
-        type: DiscoverPostType,
-        title: String?,
-        description: String?,
-        location: SonexShared.SonexLocation,
-        address: String?,
-        metadata: [String: SonexShared.AnyCodable]?,
-        expiresAt: Date?,
-        crateId: String?
-    ) async throws -> DiscoverPost {
-        print("🔄 [createDiscoverPostDirect] Attempting direct insertion")
-        
-        // Try approach 1: Send latitude and longitude separately
-        // This requires the database to have a trigger or computed column for the location geometry
-        do {
-            return try await createDiscoverPostWithLatLng(
-                sonexUserId: sonexUserId,
-                type: type,
-                title: title,
-                description: description,
-                location: location,
-                address: address,
-                metadata: metadata,
-                expiresAt: expiresAt,
-                crateId: crateId
-            )
-        } catch {
-            print("⚠️ [createDiscoverPostDirect] Lat/Lng approach failed: \(error)")
-        }
-        
-        // Try approach 2: Send as GeoJSON
-        do {
-            return try await createDiscoverPostWithGeoJSON(
-                sonexUserId: sonexUserId,
-                type: type,
-                title: title,
-                description: description,
-                location: location,
-                address: address,
-                metadata: metadata,
-                expiresAt: expiresAt,
-                crateId: crateId
-            )
-        } catch {
-            print("⚠️ [createDiscoverPostDirect] GeoJSON approach failed: \(error)")
-            throw error
-        }
-    }
-    
-    /// Method that sends lat/lng separately (requires database trigger or computed column)
-    private func createDiscoverPostWithLatLng(
-        sonexUserId: String,
-        type: DiscoverPostType,
-        title: String?,
-        description: String?,
-        location: SonexShared.SonexLocation,
-        address: String?,
-        metadata: [String: SonexShared.AnyCodable]?,
-        expiresAt: Date?,
-        crateId: String?
-    ) async throws -> DiscoverPost {
-        
-        struct DiscoverPostLatLngPayload: Codable {
+
+        nonisolated struct Payload: Encodable, Sendable {
             let author_id: String
             let type: String
             let title: String?
@@ -3176,12 +2548,11 @@ extension SonexDBManager {
             let metadata: [String: SonexShared.AnyCodable]?
             let active: Bool
             let expires_at: String?
+            let starts_at: String?
             let crate_id: String?
+            let record_id: String?
         }
-        
-        let expiresAtString = expiresAt?.ISO8601Format()
-        
-        let payload = DiscoverPostLatLngPayload(
+        let payload = Payload(
             author_id: sonexUserId,
             type: type.rawValue,
             title: title,
@@ -3189,130 +2560,40 @@ extension SonexDBManager {
             latitude: location.latitude,
             longitude: location.longitude,
             address: address,
-            metadata: metadata,
+            metadata: finalMetadata,
             active: true,
-            expires_at: expiresAtString,
-            crate_id: crateId
+            expires_at: expiresAt?.ISO8601Format(),
+            starts_at: startsAt?.ISO8601Format(),
+            crate_id: crateId,
+            record_id: recordId
         )
-        
-        print("📄 [createDiscoverPostWithLatLng] Using lat/lng payload")
-        
-        let newPost: DiscoverPost = try await supabase
+        return try await supabase
             .from("discover_posts")
             .insert(payload, returning: .representation)
-            .select()
+            .select(DiscoverPost.selectWithLocation)
             .single()
             .execute()
             .value
-        
-        print("✅ [createDiscoverPostWithLatLng] Success with lat/lng approach")
-        return newPost
     }
-    
-    /// Method that sends location as GeoJSON
-    private func createDiscoverPostWithGeoJSON(
-        sonexUserId: String,
-        type: DiscoverPostType,
-        title: String?,
-        description: String?,
-        location: SonexShared.SonexLocation,
-        address: String?,
-        metadata: [String: SonexShared.AnyCodable]?,
-        expiresAt: Date?,
-        crateId: String? = nil
-    ) async throws -> DiscoverPost {
-        
-        struct DiscoverPostGeoJSONPayload: Codable {
-            let author_id: String
-            let type: String
-            let title: String?
-            let description: String?
-            let location: PostGISPointForInsertion
-            let address: String?
-            let metadata: [String: SonexShared.AnyCodable]?
-            let active: Bool
-            let expires_at: String?
-            let crate_id: String?
-        }
-        
-        // Custom struct for PostGIS insertion that encodes properly
-        struct PostGISPointForInsertion: Codable {
-            let type: String = "Point"
-            let coordinates: [Double]
-            
-            init(latitude: Double, longitude: Double) {
-                self.coordinates = [longitude, latitude]
-            }
-        }
-        
-        let expiresAtString = expiresAt?.ISO8601Format()
-        
-        let payload = DiscoverPostGeoJSONPayload(
-            author_id: sonexUserId,
-            type: type.rawValue,
-            title: title,
-            description: description,
-            location: PostGISPointForInsertion(latitude: location.latitude, longitude: location.longitude),
-            address: address,
-            metadata: metadata,
-            active: true,
-            expires_at: expiresAtString,
-            crate_id: crateId
-        )
-        
-        print("📄 [createDiscoverPostWithGeoJSON] Using GeoJSON payload")
-        
-        let newPost: DiscoverPost = try await supabase
+
+    /// Updates any editable fields of the author's own post (VIS-25). RLS
+    /// (`discover_posts: update own`) and the `author_id` filter keep it to
+    /// the author; the location trigger re-privatizes a changed place (SNX-27).
+    func updateDiscoverPost(_ postId: String, changes: [String: AnyJSON]) async throws {
+        guard userID != nil else { throw SonexDBError.notAuthenticated }
+        guard isOnline else { throw SonexDBError.noNetworkConnection }
+        let sonexUserId = try await getCurrentSonexUserId()
+        let updated: [DiscoverPost] = try await supabase
             .from("discover_posts")
-            .insert(payload, returning: .representation)
-            .select()
-            .single()
+            .update(changes)
+            .eq("id", value: postId)
+            .eq("author_id", value: sonexUserId)
+            .select("id, author_id, type, active")
             .execute()
             .value
-        
-        print("✅ [createDiscoverPostWithGeoJSON] Success with GeoJSON approach")
-        return newPost
+        guard !updated.isEmpty else { throw SonexDBError.notOwner }
     }
-    
-    /// Updates a discover post (only the author can update)
-    func updateDiscoverPost(_ postId: String, title: String? = nil, description: String? = nil) async throws {
-        print("✏️ [updateDiscoverPost] Updating discover post: \(postId)")
-        
-        guard userID != nil else { 
-            print("❌ [updateDiscoverPost] Not authenticated - userID is nil")
-            throw SonexDBError.notAuthenticated 
-        }
-        
-        guard isOnline else {
-            print("❌ [updateDiscoverPost] Cannot update post while offline")
-            throw SonexDBError.noNetworkConnection
-        }
-        
-        print("🌐 [updateDiscoverPost] Online mode - updating in database")
-        
-        do {
-            let sonexUserId = try await getCurrentSonexUserId()
-            
-            struct UpdatePayload: Codable {
-                let title: String?
-                let description: String?
-            }
-            
-            try await supabase
-                .from("discover_posts")
-                .update(UpdatePayload(title: title, description: description))
-                .eq("id", value: postId)
-                .eq("author_id", value: sonexUserId) // Only author can update
-                .execute()
-            
-            print("✅ [updateDiscoverPost] Successfully updated discover post")
-            
-        } catch {
-            print("❌ [updateDiscoverPost] Failed to update discover post: \(error)")
-            throw error
-        }
-    }
-    
+
     /// Deactivates a discover post (only the author can deactivate)
     func deactivateDiscoverPost(_ postId: String) async throws {
         print("🗑️ [deactivateDiscoverPost] Deactivating discover post: \(postId)")
@@ -3340,6 +2621,8 @@ extension SonexDBManager {
                 .execute()
             
             print("✅ [deactivateDiscoverPost] Successfully deactivated discover post")
+            // Drop the pin right away, wherever the delete came from (Nov 20).
+            NotificationCenter.default.post(name: .discoverPostRemoved, object: postId)
             
         } catch {
             print("❌ [deactivateDiscoverPost] Failed to deactivate discover post: \(error)")
@@ -3349,12 +2632,6 @@ extension SonexDBManager {
     
     // MARK: - Helper Methods
     
-    /// Calculates the distance between two locations in meters
-    private func calculateDistance(from location1: SonexShared.SonexLocation, to location2: SonexShared.SonexLocation) -> Double {
-        let coordinate1 = CLLocation(latitude: location1.latitude, longitude: location1.longitude)
-        let coordinate2 = CLLocation(latitude: location2.latitude, longitude: location2.longitude)
-        return coordinate1.distance(from: coordinate2)
-    }
     
     // MARK: - Vinyl Entries
     
@@ -3406,7 +2683,7 @@ extension SonexDBManager {
         title: String,
         artist: String,
         crateId: String? = nil,
-        discogsId: String? = nil,
+        musicBrainzReleaseId: String? = nil,
         nfcTagHash: String? = nil,
         label: String? = nil,
         year: Int? = nil,
@@ -3452,12 +2729,20 @@ extension SonexDBManager {
         do {
             let sonexUserId = try await getCurrentSonexUserId()
             print("👤 [registerVinyl] Sonex user ID: \(sonexUserId)")
-            
+
+            // Records picked from Apple Music arrive without a MusicBrainz ID;
+            // look one up so price history and matching work (SNX-20).
+            var releaseId = musicBrainzReleaseId
+            if releaseId == nil, isOnline {
+                releaseId = await MusicBrainzAPIManager.shared.resolveReleaseId(
+                    title: title, artist: artist, barcode: barcode)
+            }
+
             let payload = VinylEntryPayload(
                 ownerId: sonexUserId,
                 title: title,
                 artist: artist,
-                discogsId: discogsId,
+                musicBrainzReleaseId: releaseId,
                 nfcTagHash: nfcTagHash,
                 label: label,
                 year: year,
@@ -3485,7 +2770,7 @@ extension SonexDBManager {
             print("   - Release Edition: '\(releaseEdition.rawValue)'")
             print("   - Edition Notes: '\(editionNotes ?? "nil")'")
             print("   - For Sale: \(forSale)")
-            print("   - Discogs ID: '\(discogsId ?? "nil")'")
+            print("   - MusicBrainz release: '\(releaseId ?? "nil")'")
             print("   - NFC Tag Hash: '\(nfcTagHash ?? "nil")'")
             print("   - Cover Art URL: '\(coverArtUrl ?? "nil")'")
             
@@ -3497,7 +2782,7 @@ extension SonexDBManager {
                 let optimisticEntry = VinylEntry(
                     id: UUID().uuidString,
                     ownerId: sonexUserId,
-                    discogsId: discogsId,
+                    musicBrainzReleaseId: releaseId,
                     nfcTagHash: nfcTagHash,
                     title: title,
                     artist: artist,
@@ -3581,6 +2866,7 @@ extension SonexDBManager {
             }
             
             print("🎵 [registerVinyl] Vinyl registration completed successfully")
+            notifyCollectionChanged(vinylId: newVinyl.id) // VIS-17c: Recently added updates at once
             return newVinyl
             
         } catch {
@@ -3927,6 +3213,11 @@ extension SonexDBManager {
                 cacheManager.addPendingOperation(operation)
                 print("⏳ [deleteVinyl] Queued deletion operation for sync when online")
             }
+            // Hide it right away; the server delete runs on the next sync.
+            for (crateId, entries) in _cachedVinylEntries {
+                _cachedVinylEntries[crateId] = entries.filter { $0.id != entryId }
+            }
+            notifyCollectionChanged(vinylId: entryId)
             return
         }
         
@@ -3948,15 +3239,27 @@ extension SonexDBManager {
             let vinyl = vinylEntries.first
             print("📀 [deleteVinyl] Found vinyl entry: \(vinyl?.title ?? "Unknown")")
             
-            // Delete the vinyl entry (this will cascade delete vinyl_crates relationships)
-            try await supabase
+            // Delete the vinyl entry (cascades to its vinyl_crates links).
+            // Ask for the deleted row back: RLS turns a not-allowed delete into
+            // "0 rows" rather than an error, which used to look like success (BUG-14).
+            struct DeletedRow: Decodable { let id: String }
+            let deleted: [DeletedRow] = try await supabase
                 .from("vinyl_entries")
-                .delete()
+                .delete(returning: .representation)
                 .eq("id", value: entryId)
                 .eq("owner_id", value: sonexUserId)
+                .select("id")
                 .execute()
+                .value
+            guard !deleted.isEmpty else { throw SonexDBError.recordNotDeleted }
             
             print("✅ [deleteVinyl] Successfully deleted vinyl entry from database")
+
+            // Every crate list, crate count and record total may include it.
+            await clearAllVinylEntriesCache()
+            await clearCratesCache()
+            await clearTotalRecordsCache()
+            notifyCollectionChanged(vinylId: entryId)
             
             // Clean up cover art from storage if it exists and is a Supabase URL
             if let coverArtUrl = vinyl?.coverArtUrl,
@@ -4027,6 +3330,41 @@ extension SonexDBManager {
             .execute()
     }
     
+    /// Single-column edits on one of the user's own records (SNX-21: grade
+    /// notes, edition notes; SNX-65: Spin Tag link). An empty string clears
+    /// the field. Throws when no row changed, so a blocked or stale update is
+    /// reported instead of silently "succeeding".
+    enum VinylEditableField: String {
+        case gradeNotes   = "grade_notes"
+        case editionNotes = "edition_notes"
+        case nfcTagHash   = "nfc_tag_hash"
+    }
+
+    func updateVinylField(entryId: String, _ field: VinylEditableField, to value: String?) async throws {
+        guard userID != nil else { throw SonexDBError.notAuthenticated }
+        guard isOnline else { throw SonexDBError.noNetworkConnection }
+
+        let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let patch: [String: String?] = [field.rawValue: (trimmed?.isEmpty ?? true) ? nil : trimmed]
+        struct Row: Decodable { let id: String }
+        let rows: [Row]
+        do {
+            rows = try await supabase
+                .from("vinyl_entries")
+                .update(patch)
+                .eq("id", value: entryId)
+                .eq("owner_id", value: try await getCurrentSonexUserId())
+                .select("id")
+                .execute()
+                .value
+        } catch let error as PostgrestError where error.code == "23505" && field == .nfcTagHash {
+            throw SonexDBError.tagAlreadyLinked
+        }
+        guard !rows.isEmpty else { throw SonexDBError.notOwner }
+        await clearAllVinylEntriesCache()
+        notifyCollectionChanged(vinylId: entryId)
+    }
+
     // MARK: - Crate Management Helpers
     
     /// Adds a vinyl entry to a crate using the vinyl_crates junction table
@@ -4454,14 +3792,37 @@ extension SonexDBManager {
         }
     }
     
-    /// Preloads cover art images for a list of vinyl entries
+    /// Saves these records' covers to disk for offline use (not into memory;
+    /// screens decode what they show).
     func preloadCoverArt(for vinylEntries: [VinylEntry]) {
-        Task {
-            for vinyl in vinylEntries {
-                if let coverArtUrl = vinyl.coverArtUrl, !coverArtUrl.isEmpty {
-                    imageCacheManager.preloadImage(for: coverArtUrl)
-                }
-            }
+        let urls = vinylEntries.compactMap(\.coverArtUrl)
+        Task { await imageCacheManager.prefetchToDisk(urls) }
+    }
+
+
+
+    /// BUG-33: covers used to be saved only when a screen showed them, so
+    /// records never opened had no cover offline. One query for every cover
+    /// URL the user owns, then any missing file is downloaded in the
+    /// background (at most once every 10 minutes).
+    func prefetchCollectionCovers() async {
+        guard isOnline, isAuthenticated else { return }
+        if let last = lastCoverPrefetch, Date().timeIntervalSince(last) < 600 { return }
+        lastCoverPrefetch = Date()
+        struct CoverRow: Decodable { let cover_art_url: String? }
+        do {
+            let ownerId = try await getCurrentSonexUserId()
+            let rows: [CoverRow] = try await supabase
+                .from("vinyl_entries")
+                .select("cover_art_url")
+                .eq("owner_id", value: ownerId)
+                .not("cover_art_url", operator: .is, value: "null")
+                .execute()
+                .value
+            await imageCacheManager.prefetchToDisk(rows.compactMap(\.cover_art_url))
+        } catch {
+            lastCoverPrefetch = nil
+            print("⚠️ [prefetchCollectionCovers] \(error)")
         }
     }
     
@@ -4684,18 +4045,6 @@ extension SonexDBManager {
 
 // MARK: - Supporting Data Models
 
-struct CreateDiscoverPostRPCParams: Codable, Sendable {
-    let p_author_id: String
-    let p_type: String
-    let p_latitude: Double
-    let p_longitude: Double
-    let p_title: String?
-    let p_description: String?
-    let p_address: String?
-    let p_metadata: [String: SonexShared.AnyCodable]?
-    let p_expires_at: String?
-}
-
 struct VinylCrateRelation: Codable {
     let id: String
     let vinylId: String
@@ -4839,30 +4188,6 @@ private struct FriendshipWithRequester: Codable {
     }
 }
 
-/// Helper struct for decoding exchange responses with seller and buyer user data
-private struct ExchangeWithUsers: Codable {
-    let id: String
-    let sellerId: String
-    let buyerId: String
-    let recordIds: [String]?
-    let totalPrice: Double?
-    let status: ExchangeStatus
-    let completedAt: String?
-    let seller: SonexUser?
-    let buyer: SonexUser?
-    
-    enum CodingKeys: String, CodingKey {
-        case id
-        case sellerId = "seller_id"
-        case buyerId = "buyer_id"
-        case recordIds = "record_ids"
-        case totalPrice = "total_price"
-        case status
-        case completedAt = "completed_at"
-        case seller
-        case buyer
-    }
-}
 
 struct CountResult: Codable {
     let count: Int
@@ -4907,9 +4232,15 @@ enum SonexDBError: LocalizedError {
     case noNetworkConnection
     case externalServiceError(String)
     case imageProcessingError(String)
+    case recordNotDeleted
+    case notOwner
+    case tagAlreadyLinked
 
     var errorDescription: String? {
         switch self {
+        case .notOwner:             return "That change didn't save. The record may have moved to another collection."
+        case .tagAlreadyLinked:     return "This Spin Tag is already linked to another record."
+        case .recordNotDeleted:     return "This record couldn't be deleted. It may already be gone, or it isn't in your collection."
         case .notAuthenticated:     return "No active session. Please sign in."
         case .unsortedCrateMissing: return "Default crate could not be found or created."
         case .noNetworkConnection:  return "No network connection. Please check your internet and try again."
@@ -4945,9 +4276,9 @@ public enum RSVPStatus: String, Codable, CaseIterable {
     
     public var color: Color {
         switch self {
-        case .interested: return .orange
-        case .going: return .green
-        case .notGoing: return .red
+        case .interested: return Color.sonexWarning
+        case .going: return Color.sonexAccent
+        case .notGoing: return Color.sonexError
         }
     }
 }
@@ -4992,7 +4323,8 @@ struct CachedAsyncImageView<Placeholder: View>: View {
     
     var body: some View {
         Group {
-            if let image = image {
+            // Covers already in memory draw on the first frame (no placeholder flash).
+            if let image = image ?? url.flatMap({ ImageCacheManager.shared.memoryImage(for: $0) }) {
                 Image(uiImage: image)
                     .resizable()
             } else if isLoading {
@@ -5000,7 +4332,7 @@ struct CachedAsyncImageView<Placeholder: View>: View {
             } else {
                 // Fallback placeholder for failed loads
                 Image(systemName: "photo")
-                    .foregroundColor(.gray)
+                    .foregroundColor(Color.sonexTextTertiary)
             }
         }
         .task(id: url) {

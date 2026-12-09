@@ -37,9 +37,39 @@ struct AlbumDetailsView: View {
     @State private var isAddingToWishlist = false
     @State private var showingDeleteConfirmation = false
     @State private var isDeletingRecord = false
+    @State private var deleteError: String?
+    /// Any other failed action on this screen (REQ-18).
+    @State private var actionError: String?
+    // Spin Tag add / remove (SNX-65)
+    @State private var nfcManager = NFCManager()
+    @State private var isLinkingTag = false
+    @State private var showingRemoveTagConfirmation = false
+    // Wishlist → collection (SNX-64)
+    @State private var collectionRegistration = VinylRegistrationData()
+    @State private var showingCollectionRegistration = false
+    // Artifacts (Nov 21): the record's history, owner-only.
+    @State private var artifacts: [Artifact] = []
+    @State private var isLoadingArtifacts = false
+    @State private var showingAddArtifact = false
+    @State private var artifactPendingDelete: Artifact?
     @Environment(\.dismiss) private var dismiss
-    @Environment(TabRouter.self) private var tabRouter
     
+    @State private var showingMakeOffer = false
+
+    // Front / back cover (SNX-102)
+    /// SNX-102b: the cover is a 3D record that turns slowly on its own.
+    @State private var spin = VinylSpin()
+    @State private var spineColor: Color?
+    @State private var coverTarget: CoverSide = .front
+    /// "Photograph front and back": after the front is saved, ask for the back.
+    @State private var photographingBoth = false
+    // Scanned details (VIS-34)
+    @State private var codesExpanded = false
+    @State private var copiedCode: String?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private enum CoverSide { case front, back }
+
     init(vinyl: VinylEntry) {
         self._vinyl = State(initialValue: vinyl)
     }
@@ -57,33 +87,65 @@ struct AlbumDetailsView: View {
     private var isInWishlistCrate: Bool {
         vinylCrates.contains { $0.name == "Wishlist" }
     }
+
+    /// Viewer's wishlist, used to mark someone else's copy of an album the
+    /// viewer is looking for (SNX-67). Loaded only for records the viewer doesn't own.
+    @State private var viewerWishlistKeys: Set<String> = []
+
+    private var showsWishlistSticker: Bool {
+        isInWishlistCrate || (!isCurrentUserOwner && viewerWishlistKeys.contains(vinyl.albumMatchKey))
+    }
     
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 ScrollView {
                     VStack(spacing: 24) {
                         albumArtworkSection
-                        albumInfoSection
-                        detailsSection
-                        
-                        // Hide notes and artifacts sections for wishlist items
+
+                        if needsCoverPhotos {
+                            coverPhotosPrompt
+                        }
+
+                        // VIS-34: scanned details in labelled groups; empty
+                        // fields and groups are hidden.
+                        if !isCurrentUserOwner {
+                            ownerSection
+                        }
+                        releaseSection
+                        pressingSection
+                        codesSection
                         if !isInWishlistCrate {
+                            conditionSection
                             notesSection
                         }
                         
                         settingsSection
-                        
-                        // Delete section - only visible to owner
+
+                        // SNX-87: someone else's listed record (e.g. from a
+                        // tapped Spin Tag) can be offered on right here.
+                        if currentUser != nil && !isCurrentUserOwner && vinyl.forSale && !isInWishlistCrate {
+                            Button { showingMakeOffer = true } label: {
+                                Label("Make Offer", systemImage: "arrow.left.arrow.right")
+                                    .font(.headline)
+                                    .foregroundStyle(Color.sonexEspresso)
+                                    .frame(maxWidth: .infinity)
+                                    .frame(height: 50)
+                                    .background(Color.sonexAccent, in: RoundedRectangle(cornerRadius: 12))
+                            }
+                        }
+
+                        // Artifacts: owner only (the server shares them with
+                        // the current owner alone); none for wishlist items.
+                        if shouldShowOwnerControls && !isInWishlistCrate {
+                            artifactsSection
+                        }
+
+                        // Danger zone last, below artifacts (owner request, Nov 21).
                         if shouldShowOwnerControls {
                             deleteSection
-                        }
-                        
-                        // Hide artifacts section for wishlist items
-                        if !isInWishlistCrate {
-                            artifactsSection
                         }
                     }
                     .padding()
@@ -96,118 +158,188 @@ struct AlbumDetailsView: View {
 //                    Button("Close") {
 //                        dismiss()
 //                    }
-//                    .foregroundStyle(.white)
+//                    .foregroundStyle(Color.sonexMilk)
 //                }
 //            }
         }
-        .fullScreenCover(isPresented: $showCameraView) {
-            AlbumCoverCameraView(isPresented: $showCameraView) { capturedImage in
-                Task {
-                    await uploadCoverArt(capturedImage)
+        .photoCaptureFlow(isPresented: $showCameraView, options: coverCaptureOptions) { image in
+            let side = coverTarget
+            Task { await uploadCover(image, side: side) }
+        }
+        .sheet(isPresented: $showingLocationEditor) {
+            LocationNoteEditorView(
+                locationNote: $editedLocationNote,
+                vinylTitle: vinyl.title,
+                isUpdating: $isUpdatingLocation,
+                onSave: { newLocationNote in
+                    Task { await updateLocationNote(newLocationNote) }
                 }
+            )
+        }
+        .sheet(isPresented: $showingGradeNotesEditor) {
+            GradeNotesEditorView(
+                gradeNotes: $editedGradeNotes,
+                vinylTitle: vinyl.title,
+                isUpdating: $isUpdatingGradeNotes,
+                onSave: { newGradeNotes in
+                    Task { await updateGradeNotes(newGradeNotes) }
+                }
+            )
+        }
+        .sheet(isPresented: $showingEditionNotesEditor) {
+            EditionNotesEditorView(
+                editionNotes: $editedEditionNotes,
+                vinylTitle: vinyl.title,
+                isUpdating: $isUpdatingEditionNotes,
+                onSave: { newEditionNotes in
+                    Task { await updateEditionNotes(newEditionNotes) }
+                }
+            )
+        }
+        .sheet(isPresented: $showingMakeOffer) {
+            MakeOfferView(targetRecord: vinyl)
+        }
+        .sheet(isPresented: $showingAddArtifact) {
+            AddArtifactSheet(vinyl: vinyl) { artifact in
+                artifacts.append(artifact)
             }
         }
-        .alert("Upload Error", isPresented: .constant(uploadError != nil)) {
-            Button("OK") {
-                uploadError = nil
-            }
+        .alert("Couldn't Delete Record", isPresented: Binding(
+            get: { deleteError != nil },
+            set: { if !$0 { deleteError = nil } }
+        )) {
+            Button("OK", role: .cancel) { deleteError = nil }
         } message: {
-            Text(uploadError ?? "")
+            Text(deleteError ?? "")
         }
-        .onAppear() {
-            tabRouter.hideDock()
+        .errorAlert($uploadError, title: "Upload Error")
+        .errorAlert($actionError)
+        .confirmationDialog("Remove this Spin Tag?", isPresented: $showingRemoveTagConfirmation,
+                            titleVisibility: .visible) {
+            Button("Remove Tag", role: .destructive) { Task { await removeSpinTag() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("The record stays in your collection. Tapping the tag won't open it anymore until you link a tag again.")
         }
-        .onDisappear {
-            tabRouter.showDock()
+        .sheet(isPresented: $showingCollectionRegistration, onDismiss: finishWishlistToCollection) {
+            VinylRegistrationFlowView(
+                registrationData: collectionRegistration,
+                onComplete: { _ in showingCollectionRegistration = false },
+                onCancel: { showingCollectionRegistration = false }
+            )
         }
-        .onChange(of: isUploadingImage) { oldValue, newValue in
-            print("🔄 [UI] isUploadingImage changed from \(oldValue) to \(newValue)")
+        .hidesDock()
+        .onChange(of: vinyl.coverArtUrl) {
+            imageRefreshId = UUID()   // force the cached image view to reload
         }
-        .onChange(of: vinyl.coverArtUrl) { oldValue, newValue in
-            print("🔄 [UI] coverArtUrl changed from '\(oldValue ?? "nil")' to '\(newValue ?? "nil")'")
-            // Force AsyncImage refresh when cover art URL changes
+        .onChange(of: vinyl.backCoverUrl) {
             imageRefreshId = UUID()
         }
+        .task(id: vinyl.coverArtUrl) {
+            // The spine takes its color from the front cover's edge.
+            let image: UIImage? = if let url = vinyl.coverArtUrl, !url.isEmpty {
+                await ImageCacheManager.shared.image(for: url)
+            } else { nil }
+            spineColor = VinylSpineColor.color(for: vinyl, image: image)
+        }
+        .sensoryFeedback(.success, trigger: copiedCode) { _, new in new != nil }
         .task {
             await loadInitialData()
+            if !isCurrentUserOwner {
+                viewerWishlistKeys = await dbManager.wishlistAlbumKeys()
+            }
+            await generateSleeveIfNeeded()
         }
     }
     
+    private var hasBackCover: Bool { !(vinyl.backCoverUrl ?? "").isEmpty }
+
+    /// The owner can photograph covers (not for wishlist items).
+    private var canEditCovers: Bool { shouldShowOwnerControls && !isInWishlistCrate }
+
+    /// SNX-102: no real front photo yet (missing, or a generated sleeve).
+    private var needsCoverPhotos: Bool {
+        canEditCovers && !isUploadingImage &&
+            ((vinyl.coverArtUrl ?? "").isEmpty || GeneratedSleeve.isGenerated(vinyl.coverArtUrl))
+    }
+
+    private var coverCaptureOptions: PhotoCaptureOptions {
+        switch coverTarget {
+        case .front:
+            return PhotoCaptureOptions(title: "Front Cover", cameraHint: "Take a photo of the front cover", crop: .square)
+        case .back:
+            return PhotoCaptureOptions(
+                title: "Back Cover", cameraHint: "Take a photo of the back cover", crop: .square,
+                onRemove: hasBackCover ? { Task { await removeBackCover() } } : nil)
+        }
+    }
+
+    private func captureCover(_ side: CoverSide, thenBack: Bool = false) {
+        coverTarget = side
+        photographingBoth = thenBack
+        showCameraView = true
+    }
+
+    /// Turns the record to its front or back (after a new photo).
+    private func setShowingBack(_ back: Bool) { spin.show(back: back) }
+
     @ViewBuilder
     private var albumArtworkSection: some View {
         VStack(spacing: 16) {
-            ZStack(alignment: .topTrailing) {
-                AsyncImage(url: URL(string: vinyl.coverArtUrl ?? "")) { image in
-                    image
-                        .resizable()
-                        .aspectRatio(contentMode: .fill)
-                } placeholder: {
-                    RoundedRectangle(cornerRadius: 12)
-                        .fill(Color.gray.opacity(0.3))
-                        .overlay {
-                            if isUploadingImage {
-                                ProgressView()
-                                    .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                    .scaleEffect(1.2)
-                            } else {
-                                Image(systemName: "music.note")
-                                    .font(.system(size: 40))
-                                    .foregroundStyle(.white.opacity(0.5))
-                            }
-                        }
-                }
-                .frame(width: 350, height: 350)
-                .clipShape(RoundedRectangle(cornerRadius: 12))
-                .id(imageRefreshId) // Force refresh when ID changes
+            // SNX-102b: a 3D record with a front and a back (photos, or the
+            // generated sleeve and back), like the Spines shelf. It turns
+            // slowly; drag to push it either way.
+            SpinningVinylView(vinyl: vinyl, spin: spin, side: 300,
+                              spineColor: spineColor ?? VinylSpineColor.palette(for: vinyl.id),
+                              stickers: CoverStickers(vinyl: vinyl, isWishlisted: showsWishlistSticker, size: 44))
+                .id(imageRefreshId)          // reload after a new photo
                 .overlay {
-                    // Loading overlay for upload
                     if isUploadingImage {
-                        RoundedRectangle(cornerRadius: 12)
-                            .fill(.black.opacity(0.5))
-                            .overlay(
-                                VStack {
-                                    ProgressView()
-                                        .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                                        .scaleEffect(1.2)
-                                    Text("Uploading...")
-                                        .font(.caption)
-                                        .foregroundColor(.white)
-                                        .padding(.top, 8)
+                        Rectangle()
+                            .fill(Color.sonexEspresso.opacity(0.55))
+                            .frame(width: 300, height: 300)
+                            .overlay {
+                                VStack(spacing: 8) {
+                                    ProgressView().tint(Color.sonexMilk)
+                                    Text("Uploading…").font(.caption).foregroundStyle(Color.sonexMilk)
                                 }
-                            )
+                            }
                     }
                 }
-                
-                // Camera Button - Only visible to owner and not for wishlist items
-                if shouldShowOwnerControls && !isInWishlistCrate {
-                    Button(action: {
-                        showCameraView = true
-                    }) {
-                        Image(systemName: "camera.fill")
-                            .font(.system(size: 14, weight: .medium))
-                            .foregroundColor(.white)
-                            .frame(width: 32, height: 32)
-                            .background(
-                                Circle()
-                                    .fill(.black.opacity(0.7))
-                                    .overlay(
-                                        Circle()
-                                            .stroke(.white.opacity(0.3), lineWidth: 1)
-                                    )
-                            )
+
+            Text("Drag to spin")
+                .font(.caption)
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                .accessibilityHidden(true)
+
+            // CTA: upload a new front or back cover (owner, not for wishlist items).
+            if canEditCovers {
+                Menu {
+                    Button { captureCover(.front) } label: { Label("Front Cover", systemImage: "square") }
+                    Button { captureCover(.back) } label: { Label("Back Cover", systemImage: "square.on.square") }
+                    if hasBackCover {
+                        Button(role: .destructive) { Task { await removeBackCover() } } label: {
+                            Label("Remove Back Cover", systemImage: "trash")
+                        }
                     }
-                    .padding(.top, 8)
-                    .padding(.trailing, 8)
-                    .disabled(isUploadingImage)
+                } label: {
+                    Label("Upload Cover Art", systemImage: "camera.fill")
+                        .font(.headline)
+                        .foregroundStyle(Color.sonexEspresso)
+                        .padding(.horizontal, 24)
+                        .frame(minHeight: 48)
+                        .background(Color.sonexAccent, in: Capsule())
                 }
+                .disabled(isUploadingImage)
+                .accessibilityHint("Choose the front or back cover, then take or pick a photo.")
             }
-            
+
             VStack(spacing: 4) {
                 HStack(spacing: 8) {
                     Text(vinyl.title)
                         .font(.title2)
                         .fontWeight(.semibold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .multilineTextAlignment(.center)
                     
                     // Hide grade display for wishlist items
@@ -215,247 +347,201 @@ struct AlbumDetailsView: View {
                         Text("\(vinyl.mediaGrade?.rawValue ?? "N/A")/\(vinyl.sleeveGrade?.rawValue ?? "N/A")")
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundStyle(.black)
+                            .foregroundStyle(Color.sonexEspresso)
                             .padding(.horizontal, 8)
                             .padding(.vertical, 2)
-                            .background(Color.sonexAmber)
+                            .background(Color.sonexAccent)
                             .clipShape(RoundedRectangle(cornerRadius: 4))
+                            .accessibilityLabel("Grade: media \(vinyl.mediaGrade?.displayName ?? "not graded"), sleeve \(vinyl.sleeveGrade?.displayName ?? "not graded")")
                     }
                 }
                 
                 Text(vinyl.artist)
                     .font(.subheadline)
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .multilineTextAlignment(.center)
-                
-                if let format = vinyl.format {
-                    Text(format)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
-                        .multilineTextAlignment(.center)
+            }
+        }
+    }
+
+    /// SNX-102: the record has no real cover photo; the owner is asked for
+    /// the front, then the back.
+    private var coverPhotosPrompt: some View {
+        SonexCard(title: "Cover photos") {
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Photograph this record's front and back covers")
+                    .font(.headline)
+                    .foregroundStyle(Color.sonexMilk)
+                Text("Front first, then the back. They show in your crates and on the Spines shelf.")
+                    .font(.subheadline)
+                    .foregroundStyle(Color.sonexMilk.opacity(0.8))
+                Button {
+                    captureCover(.front, thenBack: true)
+                } label: {
+                    Label("Photograph Covers", systemImage: "camera.fill")
+                        .font(.headline)
+                        .foregroundStyle(Color.sonexEspresso)
+                        .frame(maxWidth: .infinity, minHeight: 48)
+                        .background(Color.sonexAccent, in: RoundedRectangle(cornerRadius: 12))
                 }
             }
         }
     }
-    
-    @ViewBuilder
-    private var detailsSection: some View {
-        VStack(spacing: 0) {
-            sectionHeader("DETAILS")
-            
-            VStack(spacing: 0) {
-                // Owner information - show if current user is not the owner
-                if !isCurrentUserOwner {
-                    let ownerName = vinylOwner?.displayName ?? vinylOwner?.username ?? "Unknown Owner"
-                    
-                    NavigationLink(destination: UserDetailsView(userId: vinyl.ownerId)) {
-                        HStack {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text("OWNER")
-                                    .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
-                                Text(ownerName)
-                                    .font(.caption)
-                                    .fontWeight(.medium)
-                                    .foregroundStyle(.white)
-                            }
-                            
-                            Spacer()
-                            
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.4))
-                        }
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                    }
-                    .buttonStyle(PlainButtonStyle())
+
+    // MARK: - Scanned details (VIS-34)
+
+    /// Non-owners see whose copy this is.
+    private var ownerSection: some View {
+        detailCard("OWNER") {
+            NavigationLink(destination: UserDetailsView(userId: vinyl.ownerId)) {
+                HStack {
+                    Text(vinylOwner?.displayName ?? vinylOwner?.username ?? "Unknown Owner")
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(Color.sonexMilk)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption)
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
-                
-                // NFC Tag status
-                let isTagged = vinyl.nfcTagHash != nil && !(vinyl.nfcTagHash?.isEmpty ?? true)
-                detailRow(title: "NFC TAG", value: isTagged ? "Tagged" : "Not Tagged")
-                
-                detailRow(title: "PRESSING", value: vinyl.releaseEdition.rawValue.capitalized)
-                
-                // Hide barcode for wishlist items
-                if !isInWishlistCrate, let barcode = vinyl.barcode, !barcode.isEmpty {
-                    let hasMatrixCatalog = vinyl.matrixCode?.isEmpty == false && vinyl.catalogNumber?.isEmpty == false
-                    detailRow(title: "BARCODE", value: barcode, isLast: !hasMatrixCatalog)
-                }
-                
-                if let matrixCode = vinyl.matrixCode, !matrixCode.isEmpty,
-                   let catalogNumber = vinyl.catalogNumber, !catalogNumber.isEmpty {
-                    detailRow(title: "MATRIX / CATALOG", value: "\(matrixCode) - \(catalogNumber)", isLast: true)
-                }
-                
-                // This ensures we always have at least one view in the VStack
-                if vinyl.pressing?.isEmpty != false && vinyl.createdAt == nil && 
-                   (vinyl.matrixCode?.isEmpty != false || vinyl.catalogNumber?.isEmpty != false) &&
-                   vinyl.barcode?.isEmpty != false {
-                    HStack {
-                        Text("No additional details available")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.5))
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                        Spacer()
-                    }
-                }
+                .padding(.horizontal, 16)
+                .frame(minHeight: 48)
             }
-            .background(Color.white.opacity(0.1))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
+            .buttonStyle(.plain)
         }
     }
-    
+
+    private var releaseFields: [(String, String)] {
+        nonEmpty([("ARTIST", vinyl.artist), ("TITLE", vinyl.title), ("LABEL", vinyl.label),
+                  ("YEAR", vinyl.year.map(String.init)), ("FORMAT", vinyl.format)])
+    }
+
     @ViewBuilder
-    private var albumInfoSection: some View {
-        VStack(alignment: .center, spacing: 8) {
-            // Combine label and year in a single line
-            HStack(spacing: 8) {
-                if let label = vinyl.label, !label.isEmpty {
-                    Text(label)
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
-                        .multilineTextAlignment(.center)
-                }
-                
-                if let label = vinyl.label, !label.isEmpty, let year = vinyl.year {
-                    Text("•")
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.4))
-                }
-                
-                if let year = vinyl.year {
-                    Text(String(year))
-                        .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
-                }
-            }
-            
-            // Format display is now hidden - removed the format section entirely
+    private var releaseSection: some View {
+        let fields = releaseFields
+        if !fields.isEmpty {
+            detailCard("RELEASE") { fieldRows(fields) }
         }
     }
-    
+
     @ViewBuilder
-    private var notesSection: some View {
-        VStack(spacing: 0) {
-            sectionHeader("NOTES")
-            
-            VStack(spacing: 0) {
-                // Location Notes
-                if shouldShowOwnerControls {
-                    Button(action: {
-                        editedLocationNote = vinyl.locationNote ?? ""
-                        showingLocationEditor = true
-                    }) {
-                        noteEditorRow(
-                            title: "LOCATION",
-                            value: vinyl.locationNote,
-                            placeholder: "Location notes will help you find this record in your collection"
-                        )
-                    }
-                } else {
-                    staticNoteRow(
-                        title: "LOCATION",
-                        value: vinyl.locationNote,
-                        placeholder: "No location notes"
-                    )
-                }
-                
-                Divider()
-                    .background(.white.opacity(0.2))
-                    .padding(.horizontal, 16)
-                
-                // Grade Notes
-                if shouldShowOwnerControls {
-                    Button(action: {
-                        editedGradeNotes = vinyl.gradeNotes ?? ""
-                        showingGradeNotesEditor = true
-                    }) {
-                        noteEditorRow(
-                            title: "GRADING",
-                            value: vinyl.gradeNotes,
-                            placeholder: "Add notes about the condition and grading of this record"
-                        )
-                    }
-                } else {
-                    staticNoteRow(
-                        title: "GRADING",
-                        value: vinyl.gradeNotes,
-                        placeholder: "No grading notes"
-                    )
-                }
-                
-                Divider()
-                    .background(.white.opacity(0.2))
-                    .padding(.horizontal, 16)
-                
-                // Edition Notes
-                if shouldShowOwnerControls {
-                    Button(action: {
+    private var pressingSection: some View {
+        let fields = nonEmpty([("PRESSING", vinyl.pressing), ("EDITION", vinyl.releaseEdition.displayName)])
+        let showsNotes = !isInWishlistCrate && (shouldShowOwnerControls || !(vinyl.editionNotes ?? "").isEmpty)
+        if !fields.isEmpty || showsNotes {
+            detailCard("PRESSING") {
+                fieldRows(fields, dividerAfterLast: showsNotes)
+                if showsNotes {
+                    noteRow(title: "EDITION NOTES", value: vinyl.editionNotes,
+                            placeholder: "Add notes about this specific edition or pressing") {
                         editedEditionNotes = vinyl.editionNotes ?? ""
                         showingEditionNotesEditor = true
-                    }) {
-                        noteEditorRow(
-                            title: "EDITION",
-                            value: vinyl.editionNotes,
-                            placeholder: "Add notes about this specific edition or pressing",
-                            isLast: true
-                        )
                     }
-                } else {
-                    staticNoteRow(
-                        title: "EDITION",
-                        value: vinyl.editionNotes,
-                        placeholder: "No edition notes",
-                        isLast: true
-                    )
                 }
             }
-            .background(Color.white.opacity(0.1))
-            .clipShape(RoundedRectangle(cornerRadius: 8))
         }
-        .sheet(isPresented: $showingLocationEditor) {
-            if shouldShowOwnerControls {
-                LocationNoteEditorView(
-                    locationNote: $editedLocationNote,
-                    vinylTitle: vinyl.title,
-                    isUpdating: $isUpdatingLocation,
-                    onSave: { newLocationNote in
-                        Task {
-                            await updateLocationNote(newLocationNote)
-                        }
+    }
+
+    @ViewBuilder
+    private var codesSection: some View {
+        let fields = nonEmpty([("CATALOG NUMBER", vinyl.catalogNumber), ("MATRIX", vinyl.matrixCode),
+                               ("BARCODE", isInWishlistCrate ? nil : vinyl.barcode)])
+        if !fields.isEmpty {
+            detailCard("CODES") {
+                Button {
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) { codesExpanded.toggle() }
+                } label: {
+                    HStack {
+                        Text(fields.map { $0.0.capitalized }.joined(separator: ", "))
+                            .font(.subheadline)
+                            .foregroundStyle(Color.sonexMilk)
+                            .multilineTextAlignment(.leading)
+                        Spacer()
+                        Image(systemName: "chevron.down")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.sonexAccent)
+                            .rotationEffect(.degrees(codesExpanded ? 180 : 0))
                     }
-                )
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 48)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(codesExpanded ? "Hide codes" : "Show codes")
+                .accessibilityAddTraits(.isHeader)
+
+                if codesExpanded {
+                    Divider().background(Color.sonexMilk.opacity(0.2)).padding(.horizontal, 16)
+                    fieldRows(fields, copyable: true)
+                }
             }
         }
-        .sheet(isPresented: $showingGradeNotesEditor) {
-            if shouldShowOwnerControls {
-                GradeNotesEditorView(
-                    gradeNotes: $editedGradeNotes,
-                    vinylTitle: vinyl.title,
-                    isUpdating: $isUpdatingGradeNotes,
-                    onSave: { newGradeNotes in
-                        Task {
-                            await updateGradeNotes(newGradeNotes)
-                        }
+    }
+
+    @ViewBuilder
+    private var conditionSection: some View {
+        let fields = nonEmpty([("MEDIA GRADE", vinyl.mediaGrade.map { "\($0.rawValue) · \($0.displayName)" }),
+                               ("SLEEVE GRADE", vinyl.sleeveGrade.map { "\($0.rawValue) · \($0.displayName)" })])
+        let showsNotes = shouldShowOwnerControls || !(vinyl.gradeNotes ?? "").isEmpty
+        if !fields.isEmpty || showsNotes {
+            detailCard("CONDITION") {
+                fieldRows(fields, dividerAfterLast: showsNotes)
+                if showsNotes {
+                    noteRow(title: "GRADE NOTES", value: vinyl.gradeNotes,
+                            placeholder: "Add notes about the condition and grading of this record") {
+                        editedGradeNotes = vinyl.gradeNotes ?? ""
+                        showingGradeNotesEditor = true
                     }
-                )
+                }
             }
         }
-        .sheet(isPresented: $showingEditionNotesEditor) {
-            if shouldShowOwnerControls {
-                EditionNotesEditorView(
-                    editionNotes: $editedEditionNotes,
-                    vinylTitle: vinyl.title,
-                    isUpdating: $isUpdatingEditionNotes,
-                    onSave: { newEditionNotes in
-                        Task {
-                            await updateEditionNotes(newEditionNotes)
-                        }
-                    }
-                )
+    }
+
+    private func nonEmpty(_ fields: [(String, String?)]) -> [(String, String)] {
+        fields.compactMap { title, value in
+            guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else { return nil }
+            return (title, value)
+        }
+    }
+
+    private func detailCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(spacing: 0) {
+            sectionHeader(title)
+            VStack(spacing: 0) { content() }
+                .background(Color.sonexMilk.opacity(0.1))
+                .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+    }
+
+    @ViewBuilder
+    private func fieldRows(_ fields: [(String, String)], copyable: Bool = false, dividerAfterLast: Bool = false) -> some View {
+        ForEach(Array(fields.enumerated()), id: \.offset) { index, field in
+            detailRow(title: field.0, value: field.1, isLast: index == fields.count - 1 && !dividerAfterLast,
+                      copyable: copyable)
+        }
+    }
+
+    /// Owner: tap to edit. Others: read only (only shown when filled in).
+    @ViewBuilder
+    private func noteRow(title: String, value: String?, placeholder: String, edit: @escaping () -> Void) -> some View {
+        if shouldShowOwnerControls {
+            Button(action: edit) {
+                noteEditorRow(title: title, value: value, placeholder: placeholder)
+            }
+        } else {
+            staticNoteRow(title: title, value: value, placeholder: "")
+        }
+    }
+
+    @ViewBuilder
+    private var notesSection: some View {
+        let hasLocation = !(vinyl.locationNote ?? "").isEmpty
+        if shouldShowOwnerControls || hasLocation {
+            detailCard("NOTES") {
+                noteRow(title: "LOCATION", value: vinyl.locationNote,
+                        placeholder: "Location notes will help you find this record in your collection") {
+                    editedLocationNote = vinyl.locationNote ?? ""
+                    showingLocationEditor = true
+                }
             }
         }
     }
@@ -484,20 +570,20 @@ struct AlbumDetailsView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("STORED IN")
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 Text(primaryCrateName)
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             }
                             Spacer()
                             Text("Wishlist items")
                                 .font(.caption)
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                     } else {
                         settingsRow(title: "STORED IN", value: primaryCrateName, action: {
                             showingCrateSelection = true
@@ -505,78 +591,78 @@ struct AlbumDetailsView: View {
                     }
                     
                     // NFC Tag Management - Only for owners
-                    let isTagged = vinyl.nfcTagHash != nil && !(vinyl.nfcTagHash?.isEmpty ?? true)
+                    let isTagged = vinyl.isTagged
                     
                     if isInWishlistCrate {
                         // Special call to action for wishlist items
-                        Button(action: {
-                            // TODO: Implement "add to collection" functionality
-                        }) {
+                        Button(action: startWishlistToCollection) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("BOUGHT THIS ALBUM?")
                                         .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                     Text("Add to Collection")
                                         .font(.caption)
                                         .fontWeight(.medium)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                 }
                                 Spacer()
                                 Image(systemName: "plus.circle.fill")
                                     .font(.system(size: 16))
-                                    .foregroundColor(Color.sonexAmber)
+                                    .foregroundColor(Color.sonexAccent)
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                         }
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                     } else if isTagged {
                         HStack {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("NFC TAG")
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 Text("Tagged")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             }
                             Spacer()
                             Button("Remove") {
-                                // TODO: Implement tag removal
+                                showingRemoveTagConfirmation = true
                             }
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundColor(.red)
+                            .foregroundColor(Color.sonexError)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                     } else {
-                        Button(action: {
-                            // TODO: Implement tag addition
-                        }) {
+                        Button(action: { Task { await addSpinTag() } }) {
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text("NFC TAG")
                                         .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                     Text("Not Tagged")
                                         .font(.caption)
                                         .fontWeight(.medium)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                 }
                                 Spacer()
-                                Text("+ Add Tag")
-                                    .font(.caption)
-                                    .fontWeight(.medium)
-                                    .foregroundColor(Color.sonexAmber)
+                                if isLinkingTag {
+                                    ProgressView().tint(Color.sonexAccent)
+                                } else {
+                                    Text("+ Add Tag")
+                                        .font(.caption)
+                                        .fontWeight(.medium)
+                                        .foregroundColor(Color.sonexAccent)
+                                }
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                         }
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                     }
                 } else {
                     // Non-owner view - show collection status
@@ -584,18 +670,18 @@ struct AlbumDetailsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("IN YOUR COLLECTION")
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             
                             if isCheckingUserCollection {
                                 Text("Checking...")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             } else {
                                 Text(existsInUserCollection ? "Yes" : "No")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             }
                         }
                         
@@ -619,14 +705,14 @@ struct AlbumDetailsView: View {
                                 }
                                 .font(.caption)
                                 .fontWeight(.medium)
-                                .foregroundColor(Color.sonexAmber)
+                                .foregroundColor(Color.sonexAccent)
                             }
                             .disabled(isAddingToWishlist)
                         }
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                    .background(Color.white.opacity(0.1))
+                    .background(Color.sonexMilk.opacity(0.1))
                 }
                 
                 if shouldShowOwnerControls && !isInWishlistCrate {
@@ -634,11 +720,11 @@ struct AlbumDetailsView: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("LISTING")
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             Text(vinyl.forSale ? "Listed" : "Not Listed")
                                 .font(.caption)
                                 .fontWeight(.medium)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                         }
                         
                         Spacer()
@@ -648,10 +734,10 @@ struct AlbumDetailsView: View {
                                 Text("$\(Int(askingPrice))")
                                     .font(.subheadline)
                                     .fontWeight(.bold)
-                                    .foregroundColor(Color.sonexAmber)
+                                    .foregroundColor(Color.sonexAccent)
                                     .padding(.horizontal, 12)
                                     .padding(.vertical, 6)
-                                    .background(Color.sonexAmber.opacity(0.2))
+                                    .background(Color.sonexAccent.opacity(0.2))
                                     .clipShape(RoundedRectangle(cornerRadius: 6))
                                 
                                 Button("Edit") {
@@ -659,7 +745,7 @@ struct AlbumDetailsView: View {
                                 }
                                 .font(.caption)
                                 .fontWeight(.medium)
-                                .foregroundColor(Color.sonexAmber)
+                                .foregroundColor(Color.sonexAccent)
                             }
                         } else if vinyl.forSale {
                             Button("Set Price") {
@@ -667,46 +753,21 @@ struct AlbumDetailsView: View {
                             }
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundColor(Color.sonexAmber)
+                            .foregroundColor(Color.sonexAccent)
                         } else {
                             Button("List") {
                                 showingPricingEditor = true
                             }
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundColor(Color.sonexAmber)
+                            .foregroundColor(Color.sonexAccent)
                         }
                         
                     }
                     .padding(.horizontal, 16)
                     .padding(.vertical, 12)
-                    .background(Color.white.opacity(0.1))
+                    .background(Color.sonexMilk.opacity(0.1))
                     
-                    if !isInWishlistCrate {
-                        Button(action: {
-                            // Handle add artifacts
-                        }) {
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text("ARTIFACTS")
-                                        .font(.caption2)
-                                        .foregroundStyle(.white.opacity(0.6))
-                                    Text("0 linked")
-                                        .font(.caption)
-                                        .fontWeight(.medium)
-                                        .foregroundStyle(.white)
-                                }
-                                Spacer()
-                                Text("+ Add")
-                                    .font(.caption)
-                                    .fontWeight(.medium)
-                                    .foregroundColor(Color.sonexAmber)
-                            }
-                            .padding(.horizontal, 16)
-                            .padding(.vertical, 12)
-                        }
-                        .background(Color.white.opacity(0.1))
-                    }
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
@@ -755,10 +816,10 @@ struct AlbumDetailsView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(isInWishlistCrate ? "REMOVE FROM WISHLIST" : "DELETE RECORD")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         Text(isInWishlistCrate ? "Remove this item from your wishlist" : "Permanently remove this record from your collection")
                             .font(.caption)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                             .multilineTextAlignment(.leading)
                     }
                     
@@ -766,17 +827,17 @@ struct AlbumDetailsView: View {
                     
                     if isDeletingRecord {
                         ProgressView()
-                            .progressViewStyle(CircularProgressViewStyle(tint: .red))
+                            .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexError))
                             .scaleEffect(0.8)
                     } else {
                         Image(systemName: isInWishlistCrate ? "heart.slash" : "trash")
                             .font(.caption)
-                            .foregroundColor(.red)
+                            .foregroundColor(Color.sonexError)
                     }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .background(Color.red.opacity(0.1))
+                .background(Color.sonexError.opacity(0.1))
                 .clipShape(RoundedRectangle(cornerRadius: 8))
             }
             .disabled(isDeletingRecord)
@@ -801,8 +862,77 @@ struct AlbumDetailsView: View {
     private var artifactsSection: some View {
         VStack(spacing: 0) {
             sectionHeader("ARTIFACTS")
-            
-            
+
+            VStack(spacing: 0) {
+                if isLoadingArtifacts && artifacts.isEmpty {
+                    ProgressView()
+                        .tint(Color.sonexAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 16)
+                } else if artifacts.isEmpty {
+                    Text("No artifacts yet. Add a note or photo about this copy: where you found it, an insert, a signature.")
+                        .font(.caption)
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                } else {
+                    ForEach(Array(artifacts.enumerated()), id: \.element.id) { index, artifact in
+                        ArtifactRow(
+                            artifact: artifact,
+                            canDelete: artifact.isDeletable(byOwner: currentUser?.id, viewerOwnsRecord: isCurrentUserOwner),
+                            onDelete: { artifactPendingDelete = artifact }
+                        )
+                        if index < artifacts.count - 1 {
+                            Divider().background(Color.sonexMilk.opacity(0.2)).padding(.horizontal, 16)
+                        }
+                    }
+                }
+
+                Divider().background(Color.sonexMilk.opacity(0.2))
+                Button { showingAddArtifact = true } label: {
+                    Label("Add Artifact", systemImage: "plus")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Color.sonexAccent)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 12)
+                }
+            }
+            .background(Color.sonexMilk.opacity(0.1))
+            .clipShape(RoundedRectangle(cornerRadius: 8))
+        }
+        .task(id: vinyl.id) { await loadArtifacts() }
+        .confirmationDialog("Delete this artifact?",
+                            isPresented: Binding(get: { artifactPendingDelete != nil },
+                                                 set: { if !$0 { artifactPendingDelete = nil } }),
+                            titleVisibility: .visible) {
+            Button("Delete", role: .destructive) {
+                if let artifact = artifactPendingDelete { Task { await deleteArtifact(artifact) } }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("It's removed from this record's history.")
+        }
+    }
+
+    private func loadArtifacts() async {
+        guard isCurrentUserOwner else { return }
+        isLoadingArtifacts = true
+        defer { isLoadingArtifacts = false }
+        do {
+            artifacts = try await dbManager.fetchArtifacts(vinylId: vinyl.id)
+        } catch SonexDBError.noNetworkConnection {
+            // Offline is read-only and artifacts aren't cached; leave the list as is.
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func deleteArtifact(_ artifact: Artifact) async {
+        do {
+            try await dbManager.deleteArtifact(artifact)
+            artifacts.removeAll { $0.id == artifact.id }
+        } catch {
+            actionError = error.localizedDescription
         }
     }
     
@@ -810,43 +940,64 @@ struct AlbumDetailsView: View {
     private func sectionHeader(_ title: String) -> some View {
         HStack {
             Rectangle()
-                .fill(.white.opacity(0.3))
+                .fill(Color.sonexMilk.opacity(0.3))
                 .frame(height: 1)
             
             Text(title)
                 .font(.caption2)
                 .fontWeight(.medium)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 .padding(.horizontal, 12)
             
             Rectangle()
-                .fill(.white.opacity(0.3))
+                .fill(Color.sonexMilk.opacity(0.3))
                 .frame(height: 1)
         }
         .padding(.bottom, 8)
     }
     
     @ViewBuilder
-    private func detailRow(title: String, value: String, isLast: Bool = false) -> some View {
+    private func detailRow(title: String, value: String, isLast: Bool = false, copyable: Bool = false) -> some View {
         VStack(spacing: 0) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     Text(value)
-                        .font(.caption)
+                        .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
+                        .textSelection(.enabled)
                 }
+                .accessibilityElement(children: .combine)
                 Spacer()
+                if copyable {
+                    let copied = copiedCode == title
+                    Button {
+                        UIPasteboard.general.string = value
+                        copiedCode = title
+                        Task {
+                            try? await Task.sleep(for: .seconds(1.5))
+                            if copiedCode == title { copiedCode = nil }
+                        }
+                    } label: {
+                        Image(systemName: copied ? "checkmark" : "doc.on.doc")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.sonexAccent)
+                            .frame(width: 44, height: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel(copied ? "Copied" : "Copy \(title.lowercased())")
+                }
             }
-            .padding(.horizontal, 16)
-            .padding(.vertical, 12)
+            .padding(.leading, 16)
+            .padding(.trailing, copyable ? 4 : 16)
+            .padding(.vertical, copyable ? 2 : 12)
             
             if !isLast {
                 Divider()
-                    .background(.white.opacity(0.2))
+                    .background(Color.sonexMilk.opacity(0.2))
                     .padding(.horizontal, 16)
             }
         }
@@ -859,21 +1010,21 @@ struct AlbumDetailsView: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(title)
                         .font(.caption2)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     Text(value)
                         .font(.caption)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 Spacer()
                 Image(systemName: "chevron.right")
                     .font(.caption)
-                    .foregroundColor(Color.sonexAmber)
+                    .foregroundColor(Color.sonexAccent)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background(Color.white.opacity(0.1))
+        .background(Color.sonexMilk.opacity(0.1))
     }
     
     @ViewBuilder
@@ -882,17 +1033,17 @@ struct AlbumDetailsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 
                 if let value = value, !value.isEmpty {
                     Text(value)
                         .font(.caption)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .multilineTextAlignment(.leading)
                 } else {
                     Text(placeholder)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         .multilineTextAlignment(.leading)
                 }
             }
@@ -900,7 +1051,7 @@ struct AlbumDetailsView: View {
             Text("Edit")
                 .font(.caption)
                 .fontWeight(.medium)
-                .foregroundColor(Color.sonexAmber)
+                .foregroundColor(Color.sonexAccent)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)
@@ -912,17 +1063,17 @@ struct AlbumDetailsView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(.caption2)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 
                 if let value = value, !value.isEmpty {
                     Text(value)
                         .font(.caption)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .multilineTextAlignment(.leading)
                 } else {
                     Text(placeholder)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.5))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         .multilineTextAlignment(.leading)
                 }
             }
@@ -1014,7 +1165,7 @@ struct AlbumDetailsView: View {
         }
         
         do {
-            guard let currentUserId = currentUser?.id else {
+            guard currentUser != nil else {
                 throw SonexDBError.notAuthenticated
             }
             
@@ -1022,7 +1173,7 @@ struct AlbumDetailsView: View {
             let wishlistEntry = try await dbManager.registerVinyl(
                 title: vinyl.title,
                 artist: vinyl.artist,
-                discogsId: vinyl.discogsId,
+                musicBrainzReleaseId: vinyl.musicBrainzReleaseId,
                 nfcTagHash: nil, // No NFC tag for wishlist items
                 label: vinyl.label,
                 year: vinyl.year,
@@ -1056,117 +1207,56 @@ struct AlbumDetailsView: View {
             }
             
         } catch {
-            print("Failed to add to wishlist: \(error)")
-            // TODO: Show error alert to user
+            await MainActor.run { actionError = error.localizedDescription }
         }
     }
     
-    @MainActor
-    private func uploadCoverArt(_ image: UIImage) async {
-        guard shouldShowOwnerControls else {
-            print("❌ [uploadCoverArt] Non-owner attempted to upload cover art")
-            return
-        }
-        
-        print("🚀 [uploadCoverArt] Starting upload process...")
-        print("🔄 [uploadCoverArt] Setting isUploadingImage to true")
+    // MARK: - Covers (SNX-102)
+
+    /// Saves a cropped front or back cover photo. After the front of a
+    /// "photograph both" run, asks for the back.
+    private func uploadCover(_ image: UIImage, side: CoverSide) async {
+        guard canEditCovers else { return }
         isUploadingImage = true
-        uploadError = nil
-        
-        defer {
-            print("🔄 [uploadCoverArt] Setting isUploadingImage to false (defer)")
-            isUploadingImage = false
-        }
-        
+        defer { isUploadingImage = false }
         do {
-            // Check if there's an existing cover art URL that needs to be removed from storage
-            if let existingUrl = vinyl.coverArtUrl,
-               !existingUrl.isEmpty,
-               isSupabaseStorageUrl(existingUrl) {
-                
-                print("🗑️ Removing existing cover art from storage: \(existingUrl)")
-                
-                do {
-                    try await SonexDBManager.shared.deleteCoverArtFromStorage(url: existingUrl)
-                    print("✅ Successfully removed existing cover art from storage")
-                } catch {
-                    print("⚠️ Warning: Failed to remove existing cover art from storage: \(error)")
-                    // Continue with upload even if deletion fails
+            switch side {
+            case .front:
+                vinyl.coverArtUrl = try await dbManager.replaceFrontCover(image, for: vinyl)
+                setShowingBack(false)
+                if photographingBoth {
+                    photographingBoth = false
+                    // Let the cropper close before the next photo dialog opens.
+                    try? await Task.sleep(for: .milliseconds(600))
+                    captureCover(.back)
                 }
+            case .back:
+                vinyl.backCoverUrl = try await dbManager.setBackCover(image, for: vinyl)
+                setShowingBack(true)
             }
-            
-            print("☁️ [uploadCoverArt] Starting upload to storage...")
-            
-            // Create a temporary VinylRegistrationData for the upload function
-            var tempRegistrationData = VinylRegistrationData()
-//            tempRegistrationData.id = vinyl.id
-            tempRegistrationData.title = vinyl.title
-            tempRegistrationData.artist = vinyl.artist
-            
-            let coverArtUrl = try await SonexDBManager.shared.uploadAndSetCoverArt(
-                for: tempRegistrationData,
-                image: image
-            )
-            
-            print("✅ Successfully uploaded cover art: \(coverArtUrl)")
-            print("🔄 [uploadCoverArt] Updating vinyl.coverArtUrl to: \(coverArtUrl)")
-            
-            // Update the vinyl entry in the database
-            try await SonexDBManager.shared.updateVinylCoverArt(
-                entryId: vinyl.id,
-                coverArtUrl: coverArtUrl
-            )
-            
-            // Force UI update by explicitly setting the cover art URL and refreshing AsyncImage
-            await MainActor.run {
-                print("🎯 [uploadCoverArt] MainActor: Updating vinyl coverArtUrl")
-                // Create updated vinyl entry
-                vinyl = VinylEntry(
-                    id: vinyl.id,
-                    ownerId: vinyl.ownerId,
-                    discogsId: vinyl.discogsId,
-                    nfcTagHash: vinyl.nfcTagHash,
-                    title: vinyl.title,
-                    artist: vinyl.artist,
-                    label: vinyl.label,
-                    year: vinyl.year,
-                    pressing: vinyl.pressing,
-                    format: vinyl.format,
-                    mediaGrade: vinyl.mediaGrade,
-                    gradeNotes: vinyl.gradeNotes,
-                    coverArtUrl: coverArtUrl,
-                    forSale: vinyl.forSale,
-                    askingPrice: vinyl.askingPrice,
-                    createdAt: vinyl.createdAt,
-                    catalogNumber: vinyl.catalogNumber,
-                    matrixCode: vinyl.matrixCode,
-                    barcode: vinyl.barcode,
-                    releaseEdition: vinyl.releaseEdition,
-                    editionNotes: vinyl.editionNotes,
-                    sleeveGrade: vinyl.sleeveGrade,
-                    locationNote: vinyl.locationNote
-                )
-                imageRefreshId = UUID() // Force AsyncImage to refresh
-                print("🔄 [uploadCoverArt] MainActor: Generated new imageRefreshId: \(imageRefreshId)")
-            }
-            
         } catch {
-            print("❌ Failed to upload cover art: \(error)")
-            await MainActor.run {
-                print("❌ [uploadCoverArt] MainActor: Setting upload error")
-                uploadError = error.localizedDescription
-            }
+            photographingBoth = false
+            uploadError = error.localizedDescription
         }
-        
-        print("🏁 [uploadCoverArt] Upload process completed")
     }
-    
-    private func isSupabaseStorageUrl(_ urlString: String) -> Bool {
-        // Check if the URL is from Supabase storage
-        // Typical Supabase storage URLs contain patterns like:
-        // - supabase.co/storage/v1/object/public/
-        // - supabase.in/storage/v1/object/public/
-        return urlString.contains("supabase") && urlString.contains("/storage/v1/object/")
+
+    private func removeBackCover() async {
+        guard canEditCovers else { return }
+        do {
+            try await dbManager.removeBackCover(for: vinyl)
+            setShowingBack(false)
+            vinyl.backCoverUrl = nil
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    /// SNX-100: a record of the owner's with no cover at all gets a generated sleeve.
+    private func generateSleeveIfNeeded() async {
+        guard isCurrentUserOwner, (vinyl.coverArtUrl ?? "").isEmpty else { return }
+        if let url = await dbManager.generateSleeveIfMissing(for: vinyl) {
+            vinyl.coverArtUrl = url
+        }
     }
     
     private func loadVinylCrates() async {
@@ -1204,37 +1294,11 @@ struct AlbumDetailsView: View {
                 locationNote: finalNote
             )
             
-            // Update the local vinyl object to reflect the change
-            vinyl = VinylEntry(
-                id: vinyl.id,
-                ownerId: vinyl.ownerId,
-                discogsId: vinyl.discogsId,
-                nfcTagHash: vinyl.nfcTagHash,
-                title: vinyl.title,
-                artist: vinyl.artist,
-                label: vinyl.label,
-                year: vinyl.year,
-                pressing: vinyl.pressing,
-                format: vinyl.format,
-                mediaGrade: vinyl.mediaGrade,
-                gradeNotes: vinyl.gradeNotes,
-                coverArtUrl: vinyl.coverArtUrl,
-                forSale: vinyl.forSale,
-                askingPrice: vinyl.askingPrice,
-                createdAt: vinyl.createdAt,
-                catalogNumber: vinyl.catalogNumber,
-                matrixCode: vinyl.matrixCode,
-                barcode: vinyl.barcode,
-                releaseEdition: vinyl.releaseEdition,
-                editionNotes: vinyl.editionNotes,
-                sleeveGrade: vinyl.sleeveGrade,
-                locationNote: finalNote
-            )
+            vinyl.locationNote = finalNote
             
             showingLocationEditor = false
         } catch {
-            print("Failed to update location note: \(error)")
-            // Handle error - could show an alert or toast
+            actionError = error.localizedDescription
         }
         
         isUpdatingLocation = false
@@ -1245,48 +1309,13 @@ struct AlbumDetailsView: View {
         
         isUpdatingGradeNotes = true
         
-        // TODO: Implement updateVinylGradeNotes in SonexDBManager
-        // For now, just update the local object
         do {
-            let notesToSave = newGradeNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-            let finalNotes = notesToSave.isEmpty ? nil : notesToSave
-            
-            // TODO: Replace with actual database update
-            // try await dbManager.updateVinylGradeNotes(
-            //     entryId: vinyl.id,
-            //     gradeNotes: finalNotes
-            // )
-            
-            // Update the local vinyl object
-            vinyl = VinylEntry(
-                id: vinyl.id,
-                ownerId: vinyl.ownerId,
-                discogsId: vinyl.discogsId,
-                nfcTagHash: vinyl.nfcTagHash,
-                title: vinyl.title,
-                artist: vinyl.artist,
-                label: vinyl.label,
-                year: vinyl.year,
-                pressing: vinyl.pressing,
-                format: vinyl.format,
-                mediaGrade: vinyl.mediaGrade,
-                gradeNotes: finalNotes,
-                coverArtUrl: vinyl.coverArtUrl,
-                forSale: vinyl.forSale,
-                askingPrice: vinyl.askingPrice,
-                createdAt: vinyl.createdAt,
-                catalogNumber: vinyl.catalogNumber,
-                matrixCode: vinyl.matrixCode,
-                barcode: vinyl.barcode,
-                releaseEdition: vinyl.releaseEdition,
-                editionNotes: vinyl.editionNotes,
-                sleeveGrade: vinyl.sleeveGrade,
-                locationNote: vinyl.locationNote
-            )
-            
+            try await dbManager.updateVinylField(entryId: vinyl.id, .gradeNotes, to: newGradeNotes)
+            let trimmed = newGradeNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+            vinyl.gradeNotes = trimmed.isEmpty ? nil : trimmed
             showingGradeNotesEditor = false
         } catch {
-            print("Failed to update grade notes: \(error)")
+            actionError = error.localizedDescription
         }
         
         isUpdatingGradeNotes = false
@@ -1297,53 +1326,88 @@ struct AlbumDetailsView: View {
         
         isUpdatingEditionNotes = true
         
-        // TODO: Implement updateVinylEditionNotes in SonexDBManager
-        // For now, just update the local object
         do {
-            let notesToSave = newEditionNotes.trimmingCharacters(in: .whitespacesAndNewlines)
-            let finalNotes = notesToSave.isEmpty ? nil : notesToSave
-            
-            // TODO: Replace with actual database update
-            // try await dbManager.updateVinylEditionNotes(
-            //     entryId: vinyl.id,
-            //     editionNotes: finalNotes
-            // )
-            
-            // Update the local vinyl object
-            vinyl = VinylEntry(
-                id: vinyl.id,
-                ownerId: vinyl.ownerId,
-                discogsId: vinyl.discogsId,
-                nfcTagHash: vinyl.nfcTagHash,
-                title: vinyl.title,
-                artist: vinyl.artist,
-                label: vinyl.label,
-                year: vinyl.year,
-                pressing: vinyl.pressing,
-                format: vinyl.format,
-                mediaGrade: vinyl.mediaGrade,
-                gradeNotes: vinyl.gradeNotes,
-                coverArtUrl: vinyl.coverArtUrl,
-                forSale: vinyl.forSale,
-                askingPrice: vinyl.askingPrice,
-                createdAt: vinyl.createdAt,
-                catalogNumber: vinyl.catalogNumber,
-                matrixCode: vinyl.matrixCode,
-                barcode: vinyl.barcode,
-                releaseEdition: vinyl.releaseEdition,
-                editionNotes: finalNotes,
-                sleeveGrade: vinyl.sleeveGrade,
-                locationNote: vinyl.locationNote
-            )
-            
+            try await dbManager.updateVinylField(entryId: vinyl.id, .editionNotes, to: newEditionNotes)
+            let trimmed = newEditionNotes.trimmingCharacters(in: .whitespacesAndNewlines)
+            vinyl.editionNotes = trimmed.isEmpty ? nil : trimmed
             showingEditionNotesEditor = false
         } catch {
-            print("Failed to update edition notes: \(error)")
+            actionError = error.localizedDescription
         }
         
         isUpdatingEditionNotes = false
     }
     
+    // MARK: - Spin Tag (SNX-65)
+
+    /// One hold: read the tag → make sure it isn't linked to another record →
+    /// write this record's tag URL → save the link. The tag is written before
+    /// the link is saved, so a failed write never leaves the record pointing
+    /// at a blank tag.
+    private func addSpinTag() async {
+        guard shouldShowOwnerControls, !isLinkingTag else { return }
+        isLinkingTag = true
+        defer { isLinkingTag = false }
+        let vinylId = vinyl.id
+        do {
+            let tagId = try await nfcManager.linkTag { contents in
+                try await dbManager.spinTagIdToLink(for: contents, vinylId: vinylId)
+            }
+            try await dbManager.updateVinylField(entryId: vinyl.id, .nfcTagHash, to: tagId)
+            vinyl.nfcTagHash = tagId
+        } catch NFCError.scanCancelled {
+            return
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    private func removeSpinTag() async {
+        guard shouldShowOwnerControls else { return }
+        do {
+            try await dbManager.updateVinylField(entryId: vinyl.id, .nfcTagHash, to: nil)
+            vinyl.nfcTagHash = nil
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    // MARK: - Wishlist → collection (SNX-64)
+
+    /// Opens the registration flow with this wishlist album filled in.
+    private func startWishlistToCollection() {
+        // Fill the existing object: replacing it right before presenting left
+        // the sheet holding the old, empty one (seen in the simulator, Nov 19).
+        let data = collectionRegistration
+        data.reset()
+        data.isWishlistMove = true
+        data.title = vinyl.title
+        data.artist = vinyl.artist
+        data.label = vinyl.label ?? ""
+        data.year = vinyl.year
+        data.coverArtUrl = vinyl.coverArtUrl
+        data.musicBrainzId = vinyl.musicBrainzReleaseId
+        data.barcode = vinyl.barcode ?? ""
+        data.catalogNumber = vinyl.catalogNumber ?? ""
+        data.isWishlist = false
+        showingCollectionRegistration = true
+    }
+
+    /// After the flow closes: once the new record is saved, the wishlist entry
+    /// is removed (never before, so cancelling keeps the wishlist intact).
+    private func finishWishlistToCollection() {
+        // If the user switched it back to "Wishlist" in the flow, keep the original.
+        guard let saved = collectionRegistration.registeredVinyl, !collectionRegistration.isWishlist else { return }
+        Task {
+            do {
+                try await dbManager.deleteVinyl(entryId: vinyl.id)
+                dismiss()
+            } catch {
+                actionError = "\(saved.title) was added to your collection, but it couldn't be removed from your wishlist: \(error.localizedDescription)"
+            }
+        }
+    }
+
     private func moveVinylToCrateById(_ newCrateId: String) async {
         guard shouldShowOwnerControls else { return }
         guard !isInWishlistCrate else {
@@ -1379,32 +1443,8 @@ struct AlbumDetailsView: View {
                 askingPrice: newPrice
             )
             
-            // Update local vinyl object
-            vinyl = VinylEntry(
-                id: vinyl.id,
-                ownerId: vinyl.ownerId,
-                discogsId: vinyl.discogsId,
-                nfcTagHash: vinyl.nfcTagHash,
-                title: vinyl.title,
-                artist: vinyl.artist,
-                label: vinyl.label,
-                year: vinyl.year,
-                pressing: vinyl.pressing,
-                format: vinyl.format,
-                mediaGrade: vinyl.mediaGrade,
-                gradeNotes: vinyl.gradeNotes,
-                coverArtUrl: vinyl.coverArtUrl,
-                forSale: forSale,
-                askingPrice: newPrice,
-                createdAt: vinyl.createdAt,
-                catalogNumber: vinyl.catalogNumber,
-                matrixCode: vinyl.matrixCode,
-                barcode: vinyl.barcode,
-                releaseEdition: vinyl.releaseEdition,
-                editionNotes: vinyl.editionNotes,
-                sleeveGrade: vinyl.sleeveGrade,
-                locationNote: vinyl.locationNote
-            )
+            vinyl.forSale = forSale
+            vinyl.askingPrice = newPrice
             
             await loadVinylCrates() // Refresh crates to update For Sale crate membership
             showingPricingEditor = false
@@ -1423,32 +1463,8 @@ struct AlbumDetailsView: View {
                 askingPrice: nil
             )
             
-            // Update local vinyl object
-            vinyl = VinylEntry(
-                id: vinyl.id,
-                ownerId: vinyl.ownerId,
-                discogsId: vinyl.discogsId,
-                nfcTagHash: vinyl.nfcTagHash,
-                title: vinyl.title,
-                artist: vinyl.artist,
-                label: vinyl.label,
-                year: vinyl.year,
-                pressing: vinyl.pressing,
-                format: vinyl.format,
-                mediaGrade: vinyl.mediaGrade,
-                gradeNotes: vinyl.gradeNotes,
-                coverArtUrl: vinyl.coverArtUrl,
-                forSale: false,
-                askingPrice: nil,
-                createdAt: vinyl.createdAt,
-                catalogNumber: vinyl.catalogNumber,
-                matrixCode: vinyl.matrixCode,
-                barcode: vinyl.barcode,
-                releaseEdition: vinyl.releaseEdition,
-                editionNotes: vinyl.editionNotes,
-                sleeveGrade: vinyl.sleeveGrade,
-                locationNote: vinyl.locationNote
-            )
+            vinyl.forSale = false
+            vinyl.askingPrice = nil
             
             await loadVinylCrates() // Refresh crates to remove from For Sale crate
             showingPricingEditor = false
@@ -1485,12 +1501,8 @@ struct AlbumDetailsView: View {
         } catch {
             print("❌ [deleteRecord] Failed \(actionDescription) of vinyl record: \(error)")
             
-            // You could show an error alert here if needed
-            // For now, just log the error
             await MainActor.run {
-                // Handle error - could show alert to user
-                let errorAction = isInWishlistCrate ? "remove from wishlist" : "delete record"
-                print("Failed to \(errorAction): \(error.localizedDescription)")
+                deleteError = error.localizedDescription
             }
         }
     }
@@ -1509,17 +1521,17 @@ struct LocationNoteEditorView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Location Note")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("Add notes to help you find \"\(vinylTitle)\" in your collection")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     }
                     
                     TextField("e.g., Bedroom shelf, top row, third from left", text: $locationNote, axis: .vertical)
@@ -1538,7 +1550,7 @@ struct LocationNoteEditorView: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .disabled(isUpdating)
                 }
                 
@@ -1546,7 +1558,7 @@ struct LocationNoteEditorView: View {
                     Button("Save") {
                         onSave(locationNote)
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .disabled(isUpdating)
                 }
             }
@@ -1570,17 +1582,17 @@ struct GradeNotesEditorView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Grade Notes")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("Add notes about the condition and grading of \"\(vinylTitle)\"")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     }
                     
                     TextField("e.g., Minor scuffs on side A, excellent overall condition", text: $gradeNotes, axis: .vertical)
@@ -1599,7 +1611,7 @@ struct GradeNotesEditorView: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .disabled(isUpdating)
                 }
                 
@@ -1607,7 +1619,7 @@ struct GradeNotesEditorView: View {
                     Button("Save") {
                         onSave(gradeNotes)
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .disabled(isUpdating)
                 }
             }
@@ -1631,17 +1643,17 @@ struct EditionNotesEditorView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 20) {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Edition Notes")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("Add notes about this specific edition or pressing of \"\(vinylTitle)\"")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     }
                     
                     TextField("e.g., Limited edition colored vinyl, includes bonus tracks", text: $editionNotes, axis: .vertical)
@@ -1660,7 +1672,7 @@ struct EditionNotesEditorView: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                     .disabled(isUpdating)
                 }
                 
@@ -1668,7 +1680,7 @@ struct EditionNotesEditorView: View {
                     Button("Save") {
                         onSave(editionNotes)
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .disabled(isUpdating)
                 }
             }
@@ -1704,18 +1716,18 @@ struct PricingEditorView: View {
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 24) {
                     // Header section
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Listing Settings")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("Set the asking price for \"\(vinyl.title)\" or remove it from sale")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     }
                     
                     // List for sale toggle
@@ -1724,21 +1736,21 @@ struct PricingEditorView: View {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text("LIST FOR SALE")
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 Text(forSale ? "Listed" : "Not Listed")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                             }
                             
                             Spacer()
                             
                             Toggle("", isOn: $forSale)
-                                .tint(Color.sonexAmber)
+                                .tint(Color.sonexAccent)
                         }
                         .padding(.horizontal, 16)
                         .padding(.vertical, 12)
-                        .background(Color.white.opacity(0.1))
+                        .background(Color.sonexMilk.opacity(0.1))
                         .clipShape(RoundedRectangle(cornerRadius: 8))
                     }
                     
@@ -1748,13 +1760,13 @@ struct PricingEditorView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("ASKING PRICE")
                                     .font(.caption2)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 
                                 HStack(spacing: 8) {
                                     Text("$")
                                         .font(.title2)
                                         .fontWeight(.medium)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                     
                                     TextField("0.00", text: $priceText)
                                         .keyboardType(.decimalPad)
@@ -1766,13 +1778,13 @@ struct PricingEditorView: View {
                             }
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
-                            .background(Color.white.opacity(0.1))
+                            .background(Color.sonexMilk.opacity(0.1))
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             
                             if !priceText.isEmpty && !isValidPrice {
                                 Text("Please enter a valid price greater than $0")
                                     .font(.caption)
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(Color.sonexError)
                                     .padding(.horizontal, 16)
                             }
                         }
@@ -1790,7 +1802,7 @@ struct PricingEditorView: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 }
                 
                 ToolbarItem(placement: .confirmationAction) {
@@ -1799,7 +1811,7 @@ struct PricingEditorView: View {
                         onSave(price, forSale)
                         dismiss()
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .disabled(forSale && !isValidPrice)
                 }
             }

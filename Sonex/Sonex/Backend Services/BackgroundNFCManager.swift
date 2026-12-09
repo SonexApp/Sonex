@@ -32,24 +32,23 @@ class BackgroundNFCManager: NSObject, ObservableObject {
         print("📱 Background NFC reading available: \(isBackgroundReadingEnabled)")
     }
     
-    /// Called when the app launches from an NFC tag
+    /// The single entry point for `sonex://album/...` links (BUG-24). Tapping
+    /// a Spin Tag opens the app with that URL; the tag is held here until
+    /// RootView shows the album, so a tap that cold-launches the app (before
+    /// sign-in has restored and RootView exists) isn't lost, and it's shown once.
+    ///
+    /// SNX-85: tags now hold `https://sonex-app.com/tag/<id>`, which arrives
+    /// here as a universal link; old `sonex://` tags still work.
     func handleBackgroundNFCLaunch(with url: URL) {
-        print("🏷️ App launched from NFC tag with URL: \(url)")
-        
-        // Extract tag hash from URL if it's a Sonex URL
-        if url.scheme == "sonex",
-           url.host == "album",
-           url.pathComponents.count == 2 {
-            let tagHash = url.pathComponents[1]
-            lastBackgroundTagHash = tagHash
-            
-            // Send notification that we received a background NFC tag
-            NotificationCenter.default.post(
-                name: .backgroundNFCDetected,
-                object: nil,
-                userInfo: ["tagHash": tagHash, "url": url]
-            )
-        }
+        guard let tagHash = SpinTag.tagId(from: url) else { return }
+        print("🏷️ Opened from Spin Tag: \(url)")
+        lastBackgroundTagHash = tagHash
+    }
+
+    /// Returns the pending tag (once) and clears it.
+    func consumePendingTag() -> String? {
+        defer { lastBackgroundTagHash = nil }
+        return lastBackgroundTagHash
     }
 }
 

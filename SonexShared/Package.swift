@@ -19,5 +19,11 @@ let package = Package(
             name: "SonexShared",
             path: "Sources/SonexShared"
         ),
+        // SNX-44 / NFR-05: exchange, Quick Swap and link logic.
+        .testTarget(
+            name: "SonexSharedTests",
+            dependencies: ["SonexShared"],
+            path: "Tests/SonexSharedTests"
+        ),
     ]
 )

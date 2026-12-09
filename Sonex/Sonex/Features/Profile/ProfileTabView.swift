@@ -7,19 +7,26 @@
 
 // ProfileTabView.swift
 import SwiftUI
+import Supabase
 import SonexShared
 
 struct ProfileTabView: View {
     private let dbManager = SonexDBManager.shared
+    @Environment(TabRouter.self) private var router
+    @Environment(\.scenePhase) private var scenePhase
     @State private var showingSignOutAlert = false
     @State private var userProfile: SonexUser?
+    // Profile photo (SNX-71)
+    @State private var showingPhotoFlow = false
+    @State private var isUpdatingPhoto = false
+    @State private var photoError: String?
     @State private var userStats: UserStats?
     @State private var isLoadingProfile = false
     @State private var isLoadingStats = false
     @State private var showProfileCreation = false
     @State private var showingEditProfile = false
     @State private var showingSettingsMenu = false
-    @State private var showingDeleteAccountAlert = false
+    @State private var showingMyCode = false
     
     // Stat overlays
     @State private var showingCratesOverlay = false
@@ -32,61 +39,127 @@ struct ProfileTabView: View {
     @State private var userRSVPPosts: [DiscoverPostWithRSVP] = []
     @State private var isLoadingDiscoverPosts = false
     @State private var isLoadingRSVPPosts = false
-    @State private var showingEditPost = false
-    @State private var postToEdit: DiscoverPost?
-    @State private var showingDeletePostAlert = false
-    @State private var postToDelete: DiscoverPost?
+    /// A post or RSVP tapped on the profile: opens post details.
+    @State private var selectedPost: DiscoverPost?
+    /// SNX-95 / SNX-97: Business accounts claim venues from the header.
+    @State private var showingClaimBusiness = false
+    /// Bumped to reload the claimed-venue chips.
+    @State private var claimedVenuesReload = 0
     
+    /// Own avatar: tap to add, change or remove the profile photo (SNX-71).
+    private var profilePhotoButton: some View {
+        Button { showingPhotoFlow = true } label: {
+            AvatarView(user: userProfile, size: 84)
+                .overlay {
+                    if isUpdatingPhoto {
+                        Circle().fill(Color.sonexEspresso.opacity(0.55))
+                        ProgressView().tint(Color.sonexMilk)
+                    }
+                }
+                // Lower left: the lower right holds the Signature badge (VIS-21).
+                .overlay(alignment: .bottomLeading) {
+                    Image(systemName: "camera.fill")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Color.sonexEspresso)
+                        .frame(width: 26, height: 26)
+                        .background(Color.sonexAccent, in: Circle())
+                        .overlay(Circle().stroke(Color.sonexEspresso, lineWidth: 2))
+                }
+        }
+        .buttonStyle(.plain)
+        .disabled(userProfile == nil || isUpdatingPhoto)
+        .accessibilityLabel("Profile photo")
+        .accessibilityHint("Add, change or remove your profile photo")
+    }
+
+    private func setProfilePhoto(_ image: UIImage) async {
+        isUpdatingPhoto = true
+        defer { isUpdatingPhoto = false }
+        do {
+            let url = try await dbManager.setAvatar(image, replacing: userProfile?.avatarUrl)
+            userProfile?.avatarUrl = url
+        } catch {
+            photoError = error.localizedDescription
+        }
+    }
+
+    private func removeProfilePhoto() async {
+        isUpdatingPhoto = true
+        defer { isUpdatingPhoto = false }
+        do {
+            try await dbManager.removeAvatar(currentUrl: userProfile?.avatarUrl)
+            userProfile?.avatarUrl = nil
+        } catch {
+            photoError = error.localizedDescription
+        }
+    }
+
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            TabBackdrop(tab: .profile)
             
             ScrollView {
                 VStack(spacing: 24) {
                     // User Info Section
                     VStack(spacing: 6) {
-                    Image(systemName: "person.crop.circle.fill")
-                        .font(.system(size: 36))
-                        .foregroundStyle(Color.sonexAmber)
+                    profilePhotoButton
                     
                     if isLoadingProfile {
                         ProgressView()
-                            .tint(Color.sonexAmber)
+                            .tint(Color.sonexAccent)
                         Text("Loading profile...")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     } else if let userProfile = userProfile {
                         // User has a profile
                         Text(userProfile.displayName ?? userProfile.username)
                             .font(.headline)
-                            .foregroundStyle(.white)
-                        
+                            .foregroundStyle(Color.sonexMilk)
+
+                        if userProfile.isSignature { SignaturePill() }
+
                         Text("@\(userProfile.username)")
                             .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.8))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.8))
                         
-                        if let userEmail = dbManager.userEmail {
-                            Text(userEmail)
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.6))
-                        }
-                        
+                        // The sign-in email is private: it's shown only in
+                        // Settings, never on the profile (owner, Dec 1).
+
                         // Bio section
                         if let bio = userProfile.bio, !bio.isEmpty {
                             Text(bio)
                                 .font(.body)
-                                .foregroundStyle(.white.opacity(0.8))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.8))
                                 .multilineTextAlignment(.center)
                                 .padding(.horizontal, 16)
+                        }
+
+                        // SNX-95: a Business links its claimed venues and can claim one.
+                        if userProfile.isBusiness {
+                            ClaimedVenueLinks(userId: userProfile.id, reloadToken: claimedVenuesReload) { venue in
+                                selectedPost = venue
+                            }
+                            .padding(.top, 4)
+
+                            Button { showingClaimBusiness = true } label: {
+                                Label("Claim your venue", systemImage: "storefront")
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(Color.sonexAccent)
+                                    .padding(.horizontal, 16)
+                                    .frame(minHeight: 44)
+                                    .overlay(Capsule().strokeBorder(Color.sonexAccent.opacity(0.6)))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Ask the Sonex team to link a venue on Discover to your profile")
                         }
                         
                         // User Stats
                         if isLoadingStats {
                             ProgressView()
-                                .tint(Color.sonexAmber)
+                                .tint(Color.sonexAccent)
                             Text("Loading stats...")
                                 .font(.caption)
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         } else if let stats = userStats {
                             UserStatsView(stats: stats, onStatTap: { statType in
                                 handleStatTap(statType)
@@ -109,25 +182,19 @@ struct ProfileTabView: View {
                         }
                     } else {
                         // User is authenticated but has no profile
-                        if let userEmail = dbManager.userEmail {
-                            Text(userEmail)
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                        } else {
-                            Text("Profile")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                        }
+                        Text("Profile")
+                            .font(.headline)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         if let userID = dbManager.userID {
                             Text("User ID: \(userID.prefix(8))...")
                                 .font(.caption)
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         }
                         
                         Text("Complete your profile setup to get started")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.4))
                             .multilineTextAlignment(.center)
                     }
                 }
@@ -139,14 +206,14 @@ struct ProfileTabView: View {
                         HStack {
                             Text("My Discover Posts")
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                             
                             Spacer()
                             
                             if isLoadingDiscoverPosts {
                                 ProgressView()
                                     .scaleEffect(0.8)
-                                    .tint(Color.sonexAmber)
+                                    .tint(Color.sonexAccent)
                             }
                         }
                         
@@ -154,11 +221,11 @@ struct ProfileTabView: View {
                             VStack(spacing: 8) {
                                 Image(systemName: "location.circle")
                                     .font(.system(size: 24))
-                                    .foregroundStyle(.white.opacity(0.4))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.4))
                                 
                                 Text("No discover posts yet")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             }
                             .frame(maxWidth: .infinity)
                             .frame(height: 80)
@@ -168,18 +235,12 @@ struct ProfileTabView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(userDiscoverPosts.prefix(10)) { post in
-                                        DiscoverPostPreviewCard(
-                                            post: post,
-                                            showMenu: true,
-                                            onEdit: {
-                                                postToEdit = post
-                                                showingEditPost = true
-                                            },
-                                            onDelete: {
-                                                postToDelete = post
-                                                showingDeletePostAlert = true
-                                            }
-                                        )
+                                        // Opens post details, where your own post
+                                        // can be edited or deleted (owner, Dec 1).
+                                        Button { selectedPost = post } label: {
+                                            DiscoverPostPreviewCard(post: post)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
                                 }
                                 .padding(.horizontal, 16)
@@ -192,14 +253,14 @@ struct ProfileTabView: View {
                         HStack {
                             Text("My RSVPs")
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                             
                             Spacer()
                             
                             if isLoadingRSVPPosts {
                                 ProgressView()
                                     .scaleEffect(0.8)
-                                    .tint(Color.sonexAmber)
+                                    .tint(Color.sonexAccent)
                             }
                         }
                         
@@ -207,11 +268,11 @@ struct ProfileTabView: View {
                             VStack(spacing: 8) {
                                 Image(systemName: "calendar.circle")
                                     .font(.system(size: 24))
-                                    .foregroundStyle(.white.opacity(0.4))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.4))
                                 
                                 Text("No RSVPs yet")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             }
                             .frame(maxWidth: .infinity)
                             .frame(height: 80)
@@ -221,15 +282,11 @@ struct ProfileTabView: View {
                             ScrollView(.horizontal, showsIndicators: false) {
                                 HStack(spacing: 12) {
                                     ForEach(userRSVPPosts.prefix(10)) { rsvpPost in
-                                        DiscoverPostRSVPCard(
-                                            postWithRSVP: rsvpPost,
-                                            onRemoveRSVP: {
-                                                Task {
-                                                    try? await dbManager.removeRSVP(for: rsvpPost.post.id)
-                                                    await loadUserRSVPPosts()
-                                                }
-                                            }
-                                        )
+                                        // RSVP changes happen on post details.
+                                        Button { selectedPost = rsvpPost.post } label: {
+                                            DiscoverPostRSVPCard(postWithRSVP: rsvpPost)
+                                        }
+                                        .buttonStyle(.plain)
                                     }
                                 }
                                 .padding(.horizontal, 16)
@@ -248,8 +305,8 @@ struct ProfileTabView: View {
                             .font(.system(size: 16, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .frame(height: 44)
-                            .background(Color.sonexAmber)
-                            .foregroundStyle(.black)
+                            .background(Color.sonexAccent)
+                            .foregroundStyle(Color.sonexEspresso)
                             .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                     }
                     .padding(.horizontal, 32)
@@ -269,10 +326,20 @@ struct ProfileTabView: View {
                     NavigationLink(destination: SocialDebugView()) {
                         Image(systemName: "ladybug")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(Color.red)
+                            .foregroundStyle(Color.sonexError)
                     }
                     #endif
                     
+                    // SNX-83c: the code a seller scans for a Quick Swap.
+                    if userProfile != nil {
+                        Button { showingMyCode = true } label: {
+                            Image(systemName: "qrcode")
+                                .font(.system(size: 16, weight: .medium))
+                                .foregroundStyle(Color.sonexAccent)
+                        }
+                        .accessibilityLabel("My Code")
+                    }
+
                     // Edit Profile Button
                     if userProfile != nil {
                         Button {
@@ -280,7 +347,7 @@ struct ProfileTabView: View {
                         } label: {
                             Text("Edit")
                                 .font(.system(size: 16, weight: .medium))
-                                .foregroundStyle(Color.sonexAmber)
+                                .foregroundStyle(Color.sonexAccent)
                         }
                     }
                     
@@ -290,10 +357,23 @@ struct ProfileTabView: View {
                     } label: {
                         Image(systemName: "ellipsis")
                             .font(.system(size: 16, weight: .medium))
-                            .foregroundStyle(Color.sonexAmber)
+                            .foregroundStyle(Color.sonexAccent)
                     }
                 }
             }
+        }
+        .photoCaptureFlow(
+            isPresented: $showingPhotoFlow,
+            options: PhotoCaptureOptions(
+                title: "Profile Photo", cameraHint: "Take a profile photo", crop: .circle,
+                onRemove: userProfile?.avatarUrl == nil ? nil : { Task { await removeProfilePhoto() } })
+        ) { image in
+            Task { await setProfilePhoto(image) }
+        }
+        .errorAlert($photoError)
+        .sheet(isPresented: $showingMyCode) { MyCodeView() }
+        .sheet(isPresented: $showingClaimBusiness, onDismiss: { claimedVenuesReload += 1 }) {
+            ClaimBusinessView()
         }
         .sheet(isPresented: $showProfileCreation) {
             ProfileCreationView {
@@ -320,13 +400,9 @@ struct ProfileTabView: View {
                 onSignOut: {
                     showingSettingsMenu = false
                     showingSignOutAlert = true
-                },
-                onDeleteAccount: {
-                    showingSettingsMenu = false
-                    showingDeleteAccountAlert = true
                 }
             )
-            .presentationDetents([.medium])
+            .presentationDetents([.large])
             .presentationDragIndicator(.visible)
         }
         .alert("Sign Out", isPresented: $showingSignOutAlert) {
@@ -338,17 +414,6 @@ struct ProfileTabView: View {
             }
         } message: {
             Text("Are you sure you want to sign out?")
-        }
-        .alert("Delete Account", isPresented: $showingDeleteAccountAlert) {
-            Button("Cancel", role: .cancel) { }
-            Button("Delete Account", role: .destructive) {
-                Task {
-                    // Add delete account functionality here
-                    print("Delete account functionality to be implemented")
-                }
-            }
-        } message: {
-            Text("This action cannot be undone. All your data will be permanently deleted.")
         }
         .sheet(isPresented: $showingCratesOverlay) {
             CratesOverlayView()
@@ -362,33 +427,14 @@ struct ProfileTabView: View {
         .sheet(isPresented: $showingExchangesOverlay) {
             ExchangesOverlayView()
         }
-        .sheet(isPresented: $showingEditPost) {
-            if let postToEdit = postToEdit {
-                EditDiscoverPostView(post: postToEdit) {
-                    showingEditPost = false
-                    self.postToEdit = nil
-                    // Refresh posts after editing
-                    Task {
-                        await loadUserDiscoverPosts()
-                    }
-                }
+        .sheet(item: $selectedPost, onDismiss: {
+            // An edit, delete or RSVP change may have happened there.
+            Task {
+                await loadUserDiscoverPosts()
+                await loadUserRSVPPosts()
             }
-        }
-        .alert("Delete Post", isPresented: $showingDeletePostAlert) {
-            Button("Cancel", role: .cancel) { 
-                postToDelete = nil
-            }
-            Button("Delete", role: .destructive) {
-                if let postToDelete = postToDelete {
-                    Task {
-                        try? await dbManager.deactivateDiscoverPost(postToDelete.id)
-                        self.postToDelete = nil
-                        await loadUserDiscoverPosts()
-                    }
-                }
-            }
-        } message: {
-            Text("Are you sure you want to delete this discover post?")
+        }) { post in
+            DiscoverPostDetailView(post: post)
         }
         .onAppear {
             Task {
@@ -415,15 +461,36 @@ struct ProfileTabView: View {
                 userRSVPPosts = []
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("UserStatsDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .userStatsDidChange)) { _ in
             Task {
                 await loadUserStats()
+                await loadUserDiscoverPosts() // a post deleted from its details screen
+                await loadUserRSVPPosts()     // BUG-53: an RSVP made or changed anywhere
             }
+        }
+        // SNX-17: every tab stays alive in TabContentRouter's ZStack, so
+        // .onAppear only fires once. Refresh whenever the Profile tab is shown
+        // and when the app returns to the foreground on it.
+        .onChange(of: router.selectedTab) { _, tab in
+            if tab == .profile { Task { await refreshProfileTab() } }
+        }
+        .onChange(of: scenePhase) { _, phase in
+            if phase == .active && router.selectedTab == .profile {
+                Task { await refreshProfileTab() }
+            }
+        }
+        // Someone followed or unfollowed you → refresh the counts right away
+        // (shared user channel, OPS-01). Your own follow changes already
+        // refresh where they happen.
+        .onReceive(NotificationCenter.default.publisher(for: .liveUserChange)) { note in
+            guard let change = note.object as? LiveChange, change.table == .friendships,
+                  let me = userProfile?.id, change.addresseeId == me else { return }
+            dbManager.notifyProfileStatsChanged(followGraphChanged: true)
         }
     }
     
     // MARK: - Methods
-    
+
     @MainActor
     private func checkUserProfile() async {
         guard dbManager.isAuthenticated else {
@@ -472,6 +539,14 @@ struct ProfileTabView: View {
     }
     
     @MainActor
+    /// Stats plus posts and RSVPs, so expired ones drop off (owner, Nov 20).
+    private func refreshProfileTab() async {
+        claimedVenuesReload += 1 // SNX-95: a claim may have been approved
+        await loadUserStats()
+        await loadUserDiscoverPosts()
+        await loadUserRSVPPosts()
+    }
+
     private func loadUserDiscoverPosts() async {
         guard dbManager.isAuthenticated else {
             userDiscoverPosts = []
@@ -521,22 +596,6 @@ struct ProfileTabView: View {
     }
 }
 
-// MARK: - Field style modifier
-
-private extension View {
-    func sonexFieldStyle() -> some View {
-        self
-            .padding(14)
-            .background(Color.sonexSurface)
-            .foregroundStyle(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
-            }
-    }
-}
-
 // MARK: - User Stats View
 
 enum StatType {
@@ -573,11 +632,11 @@ struct UserStatsView: View {
                         Text("\(stats.followingCount)")
                             .font(.title2)
                             .fontWeight(.bold)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("Following")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
@@ -591,11 +650,11 @@ struct UserStatsView: View {
                         Text("\(stats.followersCount)")
                             .font(.title2)
                             .fontWeight(.bold)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("Followers")
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 12)
@@ -604,8 +663,7 @@ struct UserStatsView: View {
                 }
                 .buttonStyle(PlainButtonStyle())
             }
-            
-        
+
         }
         .padding(.horizontal, 16)
     }
@@ -622,11 +680,11 @@ struct StatItemView: View {
                 Text("\(value)")
                     .font(.title2)
                     .fontWeight(.bold)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 
                 Text(title)
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.9))
             }
         }
         .buttonStyle(PlainButtonStyle())
@@ -645,34 +703,34 @@ struct CratesOverlayView: View {
     var body: some View {
         NavigationView {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 if isLoading {
                     VStack(spacing: 16) {
                         ProgressView()
-                            .tint(Color.sonexAmber)
+                            .tint(Color.sonexAccent)
                         Text("Loading crates...")
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     }
                 } else if let errorMessage = errorMessage {
                     VStack(spacing: 16) {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.system(size: 48))
-                            .foregroundStyle(Color.red.opacity(0.6))
+                            .foregroundStyle(Color.sonexError.opacity(0.6))
                         
                         Text("Error loading crates")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text(errorMessage)
                             .font(.body)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             .multilineTextAlignment(.center)
                         
                         Button("Try Again") {
                             loadCrates()
                         }
-                        .foregroundStyle(Color.sonexAmber)
+                        .foregroundStyle(Color.sonexAccent)
                     }
                     .padding()
                 } else {
@@ -681,12 +739,12 @@ struct CratesOverlayView: View {
                             VStack(alignment: .leading, spacing: 4) {
                                 Text(crate.name)
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                                 
                                 if crate.forSale {
                                     Text("For Sale")
                                         .font(.caption)
-                                        .foregroundStyle(Color.green)
+                                        .foregroundStyle(Color.sonexSuccess)
                                 }
                             }
                             
@@ -694,7 +752,7 @@ struct CratesOverlayView: View {
                             
                             Text("\(crate.recordCount) records")
                                 .font(.caption)
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         }
                         .padding(.vertical, 4)
                         .listRowBackground(Color.sonexSurface)
@@ -711,11 +769,15 @@ struct CratesOverlayView: View {
                     Button("Done") {
                         dismiss()
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                 }
             }
         }
         .onAppear {
+            loadCrates()
+        }
+        // BUG-60: a crate created or deleted elsewhere shows up here at once.
+        .onReceive(NotificationCenter.default.publisher(for: .collectionDidChange)) { _ in
             loadCrates()
         }
     }
@@ -756,9 +818,16 @@ struct FollowingOverlayView: View {
     @State private var followingStates: [String: Bool] = [:]  // Track follow state for each user
     
     var body: some View {
+        content.errorAlert($actionError)
+    }
+
+    /// Follow / unfollow failures (REQ-18).
+    @State private var actionError: String?
+
+    private var content: some View {
         NavigationView {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 0) {
                     // Debug section for troubleshooting
@@ -766,7 +835,7 @@ struct FollowingOverlayView: View {
                         VStack(spacing: 8) {
                             Text("🔍 Debug Mode")
                                 .font(.caption)
-                                .foregroundStyle(Color.sonexAmber)
+                                .foregroundStyle(Color.sonexAccent)
                             
                             Button("Test Raw Following Data") {
                                 Task {
@@ -774,11 +843,11 @@ struct FollowingOverlayView: View {
                                 }
                             }
                             .font(.caption)
-                            .foregroundStyle(.blue)
+                            .foregroundStyle(Color.sonexAccent)
                             
                             Text("Check console for debug output")
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.5))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         }
                         .padding(8)
                         .background(Color.sonexSurface)
@@ -790,11 +859,11 @@ struct FollowingOverlayView: View {
                     VStack(spacing: 16) {
                         HStack {
                             Image(systemName: "magnifyingglass")
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 .font(.system(size: 16))
                             
                             TextField("search people...", text: $searchText)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                                 .textFieldStyle(PlainTextFieldStyle())
                                 .autocorrectionDisabled()
                                 .textInputAutocapitalization(.never)
@@ -825,7 +894,7 @@ struct FollowingOverlayView: View {
                     Button("Done") {
                         dismiss()
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                 }
             }
         }
@@ -836,14 +905,14 @@ struct FollowingOverlayView: View {
                 await updateFollowingUserIds()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("UserStatsDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .userStatsDidChange)) { _ in
             print("FollowingOverlayView: Received UserStatsDidChange notification - refreshing following list")
             Task {
                 await loadFollowing()
                 await updateFollowingUserIds()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FollowingListDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .followingListDidChange)) { _ in
             print("FollowingOverlayView: Received FollowingListDidChange notification - refreshing following list")
             Task {
                 await loadFollowing()
@@ -867,24 +936,24 @@ struct FollowingOverlayView: View {
             if isLoadingSearch {
                 HStack {
                     ProgressView()
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                         .scaleEffect(0.8)
                     Text("Searching...")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
             } else if searchResults.isEmpty && searchText.count > 2 {
                 Text("No users found")
                     .font(.body)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     .frame(maxWidth: .infinity, alignment: .leading)
             } else {
                 VStack(alignment: .leading, spacing: 8) {
                     Text("RESULTS")
                         .font(.caption)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .padding(.leading, 4)
                     
                     LazyVStack(spacing: 12) {
@@ -914,26 +983,26 @@ struct FollowingOverlayView: View {
             if isLoading {
                 VStack(spacing: 16) {
                     ProgressView()
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                     Text("Loading following...")
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 .onAppear {
                     print("FollowingOverlayView: Showing loading state")
                 }
-            } else if let errorMessage = errorMessage {
+            } else if let errorMessage = errorMessage, following.isEmpty {
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 48))
-                        .foregroundStyle(Color.red.opacity(0.6))
+                        .foregroundStyle(Color.sonexError.opacity(0.6))
                     
                     Text("Error loading following")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text(errorMessage)
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
@@ -944,15 +1013,15 @@ struct FollowingOverlayView: View {
                 VStack(spacing: 16) {
                     Image(systemName: "person.2")
                         .font(.system(size: 48))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("Not following anyone yet")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("Start following other users to see them here")
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
@@ -964,24 +1033,16 @@ struct FollowingOverlayView: View {
                     HStack {
                         NavigationLink(destination: UserDetailsView(userId: relation.user.id)) {
                             HStack {
-                                // User avatar placeholder
-                                Circle()
-                                    .fill(Color.sonexAmber)
-                                    .frame(width: 44, height: 44)
-                                    .overlay {
-                                        Text(relation.user.username.prefix(1).uppercased())
-                                            .font(.headline)
-                                            .foregroundStyle(.black)
-                                    }
+                                AvatarView(user: relation.user, size: 44)
                                 
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(relation.user.displayName ?? relation.user.username)
                                         .font(.headline)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                     
                                     Text("@\(relation.user.username)")
                                         .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                 }
                             }
                         }
@@ -995,7 +1056,7 @@ struct FollowingOverlayView: View {
 //                            }
 //                        }
 //                        .font(.caption)
-//                        .foregroundStyle(Color.red)
+//                        .foregroundStyle(Color.sonexError)
                     }
                     .padding(.vertical, 4)
                     .listRowBackground(Color.sonexSurface)
@@ -1011,7 +1072,10 @@ struct FollowingOverlayView: View {
     
     @MainActor
     private func loadFollowing() async {
-        isLoading = true
+        // BUG-08: only the first load swaps the list for a spinner. Replacing
+        // it on a refresh (UserDetailsView triggers stats refreshes) removed
+        // the NavigationLink and popped the profile that was just opened.
+        isLoading = following.isEmpty
         errorMessage = nil
         
         print("FollowingOverlayView: Starting to load following...")
@@ -1134,18 +1198,9 @@ struct FollowingOverlayView: View {
             // Refresh the connections
             await loadFollowing()
             await updateFollowingUserIds()
-            
-            // Post notification to refresh main profile stats
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post notification for the specific user that was followed/unfollowed
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": user.id])
+
         } catch {
-            print("Error toggling follow: \(error)")
-            // TODO: Show error alert to user
+            actionError = error.localizedDescription
         }
     }
     
@@ -1171,15 +1226,7 @@ struct FollowingOverlayView: View {
             // Refresh the connections for consistency
             await loadFollowing()
             await updateFollowingUserIds()
-            
-            // Post notification to refresh main profile stats
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post notification for the specific user that was followed/unfollowed
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": user.id])
+
         } catch {
             print("Error toggling follow: \(error)")
             // Revert the UI change if the API call failed
@@ -1204,16 +1251,7 @@ struct FollowingOverlayView: View {
             // Refresh the list to ensure consistency
             await loadFollowing()
             await updateFollowingUserIds()
-            
-            // Post notification to refresh main profile stats
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post notification for the specific user that was unfollowed
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": userId])
-            
+
         } catch {
             print("❌ [FollowingOverlayView] Error unfollowing user: \(error)")
             // Revert UI changes if the API call failed
@@ -1233,9 +1271,16 @@ struct FollowersOverlayView: View {
     @State private var errorMessage: String?
     
     var body: some View {
+        content.errorAlert($actionError)
+    }
+
+    /// Follow / unfollow failures (REQ-18).
+    @State private var actionError: String?
+
+    private var content: some View {
         NavigationView {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 16) {
                     // Debug section for troubleshooting
@@ -1243,7 +1288,7 @@ struct FollowersOverlayView: View {
                         VStack(spacing: 8) {
                             Text("🔍 Debug Mode")
                                 .font(.caption)
-                                .foregroundStyle(Color.sonexAmber)
+                                .foregroundStyle(Color.sonexAccent)
                             
                             Button("Test Raw Followers Data") {
                                 Task {
@@ -1251,11 +1296,11 @@ struct FollowersOverlayView: View {
                                 }
                             }
                             .font(.caption)
-                            .foregroundStyle(.blue)
+                            .foregroundStyle(Color.sonexAccent)
                             
                             Text("Check console for debug output")
                                 .font(.caption2)
-                                .foregroundStyle(.white.opacity(0.5))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         }
                         .padding(8)
                         .background(Color.sonexSurface)
@@ -1267,23 +1312,23 @@ struct FollowersOverlayView: View {
                     if isLoading {
                         VStack(spacing: 16) {
                             ProgressView()
-                                .tint(Color.sonexAmber)
+                                .tint(Color.sonexAccent)
                             Text("Loading followers...")
-                                .foregroundStyle(.white.opacity(0.6))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         }
-                    } else if let errorMessage = errorMessage {
+                    } else if let errorMessage = errorMessage, followers.isEmpty {
                     VStack(spacing: 16) {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.system(size: 48))
-                            .foregroundStyle(Color.red.opacity(0.6))
+                            .foregroundStyle(Color.sonexError.opacity(0.6))
                         
                         Text("Error loading followers")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text(errorMessage)
                             .font(.body)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             .multilineTextAlignment(.center)
                     }
                     .padding()
@@ -1291,15 +1336,15 @@ struct FollowersOverlayView: View {
                     VStack(spacing: 16) {
                         Image(systemName: "person.2")
                             .font(.system(size: 48))
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.4))
                         
                         Text("No followers yet")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text("When someone follows you, they'll appear here")
                             .font(.body)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             .multilineTextAlignment(.center)
                     }
                     .padding()
@@ -1308,24 +1353,16 @@ struct FollowersOverlayView: View {
                         HStack {
                             NavigationLink(destination: UserDetailsView(userId: relation.user.id)) {
                                 HStack {
-                                    // User avatar placeholder
-                                    Circle()
-                                        .fill(Color.sonexAmber)
-                                        .frame(width: 44, height: 44)
-                                        .overlay {
-                                            Text(relation.user.username.prefix(1).uppercased())
-                                                .font(.headline)
-                                                .foregroundStyle(.black)
-                                        }
+                                    AvatarView(user: relation.user, size: 44)
                                     
                                     VStack(alignment: .leading, spacing: 2) {
                                         Text(relation.user.displayName ?? relation.user.username)
                                             .font(.headline)
-                                            .foregroundStyle(.white)
+                                            .foregroundStyle(Color.sonexMilk)
                                         
                                         Text("@\(relation.user.username)")
                                             .font(.caption)
-                                            .foregroundStyle(.white.opacity(0.6))
+                                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                                     }
                                 }
                             }
@@ -1340,7 +1377,10 @@ struct FollowersOverlayView: View {
                                     }
                                 }
                                 .font(.caption)
-                                .foregroundStyle(Color.green)
+                                .foregroundStyle(Color.sonexSuccess)
+                                // BUG-08: in a List row, plain buttons fire on any tap in
+                                // the row, so opening the profile also toggled the follow.
+                                .buttonStyle(.borderless)
                             } else {
                                 Button("Follow Back") {
                                     Task {
@@ -1348,7 +1388,10 @@ struct FollowersOverlayView: View {
                                     }
                                 }
                                 .font(.caption)
-                                .foregroundStyle(Color.sonexAmber)
+                                .foregroundStyle(Color.sonexAccent)
+                                // BUG-08: in a List row, plain buttons fire on any tap in
+                                // the row, so opening the profile also toggled the follow.
+                                .buttonStyle(.borderless)
                             }
                         }
                         .padding(.vertical, 4)
@@ -1367,18 +1410,18 @@ struct FollowersOverlayView: View {
                     Button("Done") {
                         dismiss()
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                 }
             }
         }
         .onAppear {
             loadFollowersAndFollowing()
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("UserStatsDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .userStatsDidChange)) { _ in
             print("FollowersOverlayView: Received UserStatsDidChange notification - refreshing followers list")
             loadFollowersAndFollowing()
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("FollowingListDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .followingListDidChange)) { _ in
             print("FollowersOverlayView: Received FollowingListDidChange notification - refreshing followers list")
             loadFollowersAndFollowing()
         }
@@ -1393,7 +1436,7 @@ struct FollowersOverlayView: View {
     
     @MainActor
     private func loadFollowers() async {
-        isLoading = true
+        isLoading = followers.isEmpty // BUG-08 (see FollowingOverlayView)
         errorMessage = nil
         
         do {
@@ -1493,19 +1536,9 @@ struct FollowersOverlayView: View {
             // Refresh both lists
             await loadFollowing()
             await loadFollowers()
-            
-            // Post notification to refresh main profile stats
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post notification for the specific user that was followed
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": userId])
-            
+
         } catch {
-            print("Error following user: \(error)")
-            // TODO: Show error alert to user
+            actionError = error.localizedDescription
         }
     }
     
@@ -1517,19 +1550,9 @@ struct FollowersOverlayView: View {
             // Refresh both lists
             await loadFollowing()
             await loadFollowers()
-            
-            // Post notification to refresh main profile stats
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post notification for the specific user that was unfollowed
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": userId])
-            
+
         } catch {
-            print("Error unfollowing user: \(error)")
-            // TODO: Show error alert to user
+            actionError = error.localizedDescription
         }
     }
 }
@@ -1537,35 +1560,35 @@ struct FollowersOverlayView: View {
 struct ExchangesOverlayView: View {
     @Environment(\.dismiss) private var dismiss
     private let dbManager = SonexDBManager.shared
-    @State private var exchanges: [ExchangeSummary] = []
+    @State private var exchanges: [Exchange] = []
     @State private var isLoading = true
     @State private var errorMessage: String?
     
     var body: some View {
         NavigationView {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 if isLoading {
                     VStack(spacing: 16) {
                         ProgressView()
-                            .tint(Color.sonexAmber)
+                            .tint(Color.sonexAccent)
                         Text("Loading exchanges...")
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     }
                 } else if let errorMessage = errorMessage {
                     VStack(spacing: 16) {
                         Image(systemName: "exclamationmark.triangle")
                             .font(.system(size: 48))
-                            .foregroundStyle(Color.red.opacity(0.6))
+                            .foregroundStyle(Color.sonexError.opacity(0.6))
                         
                         Text("Error loading exchanges")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         Text(errorMessage)
                             .font(.body)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             .multilineTextAlignment(.center)
                     }
                     .padding()
@@ -1573,15 +1596,15 @@ struct ExchangesOverlayView: View {
                     VStack(spacing: 16) {
                         Image(systemName: "arrow.left.arrow.right")
                             .font(.system(size: 48))
-                            .foregroundStyle(.white.opacity(0.4))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.4))
                         
                         Text("No exchanges yet")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
-                        Text("Your vinyl exchanges will appear here")
+                        Text("Completed exchanges will appear here")
                             .font(.body)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             .multilineTextAlignment(.center)
                     }
                     .padding()
@@ -1589,35 +1612,34 @@ struct ExchangesOverlayView: View {
                     List(exchanges) { exchange in
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text(exchange.otherUser.displayName ?? exchange.otherUser.username)
+                                // Counterparty ID placeholder — full hydration happens in ActiveExchangeView
+                                Text("Exchange \(exchange.id.prefix(8))…")
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                                 
                                 Spacer()
                                 
-                                Text(exchange.status.rawValue.capitalized)
+                                Text("Completed")
                                     .font(.caption)
                                     .padding(.horizontal, 8)
                                     .padding(.vertical, 4)
-                                    .background(statusColor(exchange.status))
-                                    .foregroundStyle(.black)
+                                    .background(Color.sonexAccent)
+                                    .foregroundStyle(Color.sonexEspresso)
                                     .clipShape(RoundedRectangle(cornerRadius: 4))
                             }
                             
                             HStack {
-                                Text("\(exchange.recordCount) record\(exchange.recordCount == 1 ? "" : "s")")
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
-                                
-                                if let totalPrice = exchange.totalPrice {
-                                    Text("• $\(totalPrice, specifier: "%.2f")")
+                                if let amt = exchange.offerAmt, amt > 0 {
+                                    Text("+ $\(amt, specifier: "%.2f") cash")
                                         .font(.caption)
-                                        .foregroundStyle(.white.opacity(0.6))
+                                        .foregroundStyle(Color.sonexAccent)
                                 }
                                 
-                                Text("• \(exchange.isSellerInExchange ? "Selling" : "Buying")")
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                if let completedAt = exchange.completedAt ?? exchange.updatedAt {
+                                    Text(completedAt.prefix(10))
+                                        .font(.caption)
+                                        .foregroundStyle(Color.sonexMilk.opacity(0.5))
+                                }
                             }
                         }
                         .padding(.vertical, 4)
@@ -1635,7 +1657,7 @@ struct ExchangesOverlayView: View {
                     Button("Done") {
                         dismiss()
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                 }
             }
         }
@@ -1650,7 +1672,7 @@ struct ExchangesOverlayView: View {
         
         Task {
             do {
-                let fetchedExchanges = try await dbManager.fetchExchangeHistory()
+                let fetchedExchanges = try await dbManager.fetchCompletedExchanges()
                 await MainActor.run {
                     self.exchanges = fetchedExchanges
                     self.isLoading = false
@@ -1663,22 +1685,7 @@ struct ExchangesOverlayView: View {
             }
         }
     }
-    
-    private func statusColor(_ status: ExchangeStatus) -> Color {
-        switch status {
-        case .pending, .countered:
-            return Color.orange
-        case .accepted:
-            return Color.green
-        case .completed:
-            return Color.sonexAmber
-        case .cancelled, .disputed:
-            return Color.red
-        }
-    }
 }
-
-
 
 // MARK: - User Search Result View
 
@@ -1687,32 +1694,19 @@ struct UserSearchResultView: View {
     let isFollowing: Bool
     let onFollowTap: () -> Void
     
-    private var initials: String {
-        let displayName = user.displayName ?? user.username
-        return String(displayName.prefix(2).uppercased())
-    }
-    
     var body: some View {
         HStack(spacing: 12) {
-            // Avatar
-            Circle()
-                .fill(avatarColor)
-                .frame(width: 44, height: 44)
-                .overlay {
-                    Text(initials)
-                        .font(.system(size: 14, weight: .semibold))
-                        .foregroundStyle(.black)
-                }
+            AvatarView(user: user, size: 44)
             
             // User Info
             VStack(alignment: .leading, spacing: 2) {
                 Text(user.displayName ?? user.username)
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 
                 Text("@\(user.username)")
                     .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
             }
             
             Spacer()
@@ -1721,15 +1715,15 @@ struct UserSearchResultView: View {
             Button(action: onFollowTap) {
                 Text(isFollowing ? "following" : "follow")
                     .font(.system(size: 14, weight: .medium))
-                    .foregroundStyle(isFollowing ? .white : .black)
+                    .foregroundStyle(isFollowing ? Color.sonexMilk : .black)
                     .padding(.horizontal, 16)
                     .padding(.vertical, 6)
-                    .background(isFollowing ? Color.sonexSurface : Color.sonexAmber)
+                    .background(isFollowing ? Color.sonexSurface : Color.sonexAccent)
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                     .overlay {
                         if isFollowing {
                             RoundedRectangle(cornerRadius: 16, style: .continuous)
-                                .strokeBorder(.white.opacity(0.2), lineWidth: 1)
+                                .strokeBorder(Color.sonexMilk.opacity(0.2), lineWidth: 1)
                         }
                     }
             }
@@ -1739,14 +1733,6 @@ struct UserSearchResultView: View {
         .padding(.vertical, 8)
     }
     
-    private var avatarColor: Color {
-        let colors: [Color] = [
-            Color.orange, Color.green, Color.blue, Color.purple, 
-            Color.pink, Color.cyan, Color.mint, Color.indigo
-        ]
-        let index = abs(user.username.hashValue) % colors.count
-        return colors[index]
-    }
 }
 
 // MARK: - Edit Profile View
@@ -1759,7 +1745,9 @@ struct EditProfileView: View {
     @State private var username: String
     @State private var displayName: String
     @State private var bio: String
-    @State private var address: String
+    @State private var neighborhood: String
+    /// SNX-95: Collector or Business can be changed here too.
+    @State private var accountType: AccountType
     @State private var isLoading = false
     @State private var errorMessage: String?
     
@@ -1769,25 +1757,28 @@ struct EditProfileView: View {
         self._username = State(initialValue: userProfile.username)
         self._displayName = State(initialValue: userProfile.displayName ?? "")
         self._bio = State(initialValue: userProfile.bio ?? "")
-        self._address = State(initialValue: userProfile.address ?? "")
+        self._neighborhood = State(initialValue: userProfile.neighborhood ?? "")
+        self._accountType = State(initialValue: userProfile.accountTypeValue)
     }
     
     var body: some View {
         NavigationView {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
+                // Scrolls now that it holds the account type too (SNX-95).
+                ScrollView {
                 VStack(spacing: 32) {
                     // Header
                     VStack(spacing: 16) {
                         Image(systemName: "person.crop.circle.badge.checkmark")
                             .font(.system(size: 48))
-                            .foregroundStyle(Color.sonexAmber)
+                            .foregroundStyle(Color.sonexAccent)
                         
                         Text("Edit your profile")
                             .font(.title2)
                             .fontWeight(.semibold)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                     }
                     .padding(.top, 40)
                     
@@ -1796,7 +1787,7 @@ struct EditProfileView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Username")
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                             
                             TextField("Enter username", text: $username)
                                 .sonexFieldStyle()
@@ -1808,7 +1799,7 @@ struct EditProfileView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Display Name")
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                             
                             TextField("Enter display name", text: $displayName)
                                 .sonexFieldStyle()
@@ -1816,40 +1807,44 @@ struct EditProfileView: View {
                         }
                         
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Address")
+                            Text("Neighborhood (Optional)")
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                             
-                            TextField("Enter your address", text: $address)
+                            TextField("e.g. Bushwick", text: $neighborhood)
                                 .sonexFieldStyle()
-                                .textContentType(.fullStreetAddress)
+                                .textContentType(.sublocality)
+                                .onChange(of: neighborhood) { _, new in
+                                    if new.count > 60 { neighborhood = String(new.prefix(60)) }
+                                }
                         }
                         
                         VStack(alignment: .leading, spacing: 8) {
                             Text("Bio")
                                 .font(.headline)
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Color.sonexMilk)
                             
                             TextField("Tell us about yourself", text: $bio, axis: .vertical)
                                 .lineLimit(3...6)
                                 .sonexFieldStyle()
                         }
-                        
-                        Spacer()
+
+                        AccountTypePicker(selection: $accountType)
                     }
                     .padding(.horizontal, 32)
-                    
+                                        
                     // Error Message
                     if let errorMessage {
                         Text(errorMessage)
                             .font(.caption)
-                            .foregroundStyle(Color.red.opacity(0.8))
+                            .foregroundStyle(Color.sonexError.opacity(0.8))
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 32)
                     }
-                    
-                    Spacer()
                 }
+                .padding(.bottom, 32)
+                }
+                .scrollDismissesKeyboard(.interactively)
             }
             .navigationTitle("Edit Profile")
             .navigationBarTitleDisplayMode(.inline)
@@ -1858,7 +1853,7 @@ struct EditProfileView: View {
                     Button("Cancel") {
                         onComplete()
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                 }
                 
                 ToolbarItem(placement: .navigationBarTrailing) {
@@ -1870,13 +1865,13 @@ struct EditProfileView: View {
                         if isLoading {
                             ProgressView()
                                 .scaleEffect(0.8)
-                                .tint(Color.sonexAmber)
+                                .tint(Color.sonexAccent)
                         } else {
                             Text("Save")
                                 .fontWeight(.semibold)
                         }
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                     .disabled(username.trim().isEmpty || isLoading)
                 }
             }
@@ -1887,128 +1882,17 @@ struct EditProfileView: View {
         isLoading = true
         errorMessage = nil
         
-        let trimmedUsername = username.trim()
-        let trimmedDisplayName = displayName.trim().isEmpty ? nil : displayName.trim()
-        let trimmedBio = bio.trim().isEmpty ? nil : bio.trim()
-        let trimmedAddress = address.trim().isEmpty ? nil : address.trim()
-        
         do {
-            let updatePayload = ProfileUpdatePayload(
-                username: trimmedUsername,
-                displayName: trimmedDisplayName,
-                avatarUrl: nil,
-                bio: trimmedBio,
-                address: trimmedAddress
-            )
-            try await dbManager.updateProfile(updatePayload)
-            
+            // Emptied fields are cleared on the server, not ignored (BUG-03).
+            try await dbManager.updateProfile(.fromForm(
+                username: username, displayName: displayName, bio: bio, neighborhood: neighborhood,
+                accountType: accountType))
             onComplete()
         } catch {
             errorMessage = error.localizedDescription
         }
         
         isLoading = false
-    }
-}
-
-// MARK: - Settings Menu View
-
-struct SettingsMenuView: View {
-    let onSignOut: () -> Void
-    let onDeleteAccount: () -> Void
-    
-    var body: some View {
-        NavigationView {
-            ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
-                
-                VStack(spacing: 24) {
-                    // Header
-                    VStack(spacing: 16) {
-                        Image(systemName: "gearshape.fill")
-                            .font(.system(size: 36))
-                            .foregroundStyle(Color.sonexAmber)
-                        
-                        Text("Settings")
-                            .font(.title2)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.top, 40)
-                    
-                    VStack(spacing: 16) {
-                        // Privacy Policy Button
-                        Button {
-                            if let url = URL(string: "https://sonex.app/privacy") {
-                                UIApplication.shared.open(url)
-                            }
-                        } label: {
-                            HStack {
-                                Image(systemName: "hand.raised.fill")
-                                    .foregroundStyle(Color.sonexAmber)
-                                
-                                Text("Privacy Policy")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(.white)
-                                
-                                Spacer()
-                                
-                                Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(.white.opacity(0.6))
-                            }
-                            .padding(16)
-                            .background(Color.sonexSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        
-                        // Sign Out Button
-                        Button {
-                            onSignOut()
-                        } label: {
-                            HStack {
-                                Image(systemName: "rectangle.portrait.and.arrow.right")
-                                    .foregroundStyle(Color.orange)
-                                
-                                Text("Sign Out")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(.white)
-                                
-                                Spacer()
-                            }
-                            .padding(16)
-                            .background(Color.sonexSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                        
-                        // Delete Account Button
-                        Button {
-                            onDeleteAccount()
-                        } label: {
-                            HStack {
-                                Image(systemName: "trash.fill")
-                                    .foregroundStyle(Color.red)
-                                
-                                Text("Delete Account")
-                                    .font(.system(size: 16, weight: .medium))
-                                    .foregroundStyle(.white)
-                                
-                                Spacer()
-                            }
-                            .padding(16)
-                            .background(Color.sonexSurface)
-                            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-                        }
-                    }
-                    .padding(.horizontal, 32)
-                    
-                    Spacer()
-                }
-            }
-            .navigationTitle("Settings")
-            .navigationBarTitleDisplayMode(.inline)
-            .navigationBarBackButtonHidden(true)
-        }
     }
 }
 
@@ -2021,137 +1905,175 @@ struct ProfileCreationView: View {
     @State private var username = ""
     @State private var displayName = ""
     @State private var bio = ""
-    @State private var address = ""
+    @State private var neighborhood = ""
+    /// SNX-95: Collector unless they pick Business.
+    @State private var accountType: AccountType = .collector
     @State private var isLoading = false
     @State private var errorMessage: String?
+
+    /// BUG-59: Return walks the fields; Done closes the keyboard.
+    private enum Field: Hashable { case username, displayName, bio, neighborhood }
+    @FocusState private var focusedField: Field?
+    /// VIS-29: the header icon grows with Dynamic Type instead of a fixed 48 pt.
+    @ScaledMetric(relativeTo: .largeTitle) private var headerIconSize: CGFloat = 44
+
+    private var canCreate: Bool { !username.trim().isEmpty && !isLoading }
     
     var body: some View {
-        NavigationView {
+        NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
-                VStack(spacing: 32) {
-                    // Header
-                    VStack(spacing: 16) {
-                        Image(systemName: "person.crop.circle.badge.plus")
-                            .font(.system(size: 48))
-                            .foregroundStyle(Color.sonexAmber)
+                // BUG-59: everything scrolls, so Neighborhood is reachable
+                // with the keyboard up; dragging the form closes the keyboard.
+                ScrollView {
+                    VStack(spacing: 28) {
+                        header
+                        formFields
                         
-                        Text("Create your profile")
-                            .font(.title2)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(.white)
-                        
-                        Text("Set up your Sonex profile to get started")
-                            .font(.body)
-                            .foregroundStyle(.white.opacity(0.6))
-                            .multilineTextAlignment(.center)
-                    }
-                    .padding(.top, 40)
-                    
-                    // Form Fields
-                    VStack(spacing: 16) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Username")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            
-                            TextField("Enter username", text: $username)
-                                .sonexFieldStyle()
-                                .textContentType(.username)
-                                .autocorrectionDisabled()
-                                .textInputAutocapitalization(.never)
-                            
-                            Text("This will be your unique identifier on Sonex")
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.5))
-                        }
-                        
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Display Name (Optional)")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            
-                            TextField("Enter display name", text: $displayName)
-                                .sonexFieldStyle()
-                                .textContentType(.name)
-                            
-                            Text("This is how others will see you")
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.5))
-                        }
-                        
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Bio (Optional)")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            
-                            TextField("Tell us about yourself", text: $bio, axis: .vertical)
-                                .lineLimit(3...6)
-                                .sonexFieldStyle()
-                            
-                            Text("Share something about yourself and your music taste")
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.5))
-                        }
-                        
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Address (Optional)")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            
-                            TextField("Enter your address", text: $address)
-                                .sonexFieldStyle()
-                                .textContentType(.fullStreetAddress)
-                            
-                            Text("Help others find you for local music events")
-                                .font(.caption)
-                                .foregroundStyle(.white.opacity(0.5))
+                        if let errorMessage {
+                            Text(errorMessage)
+                                .font(.callout)
+                                .foregroundStyle(Color.sonexError)
+                                .multilineTextAlignment(.center)
                         }
                     }
-                    .padding(.horizontal, 32)
-                    
-                    // Error Message
-                    if let errorMessage {
-                        Text(errorMessage)
-                            .font(.caption)
-                            .foregroundStyle(Color.red.opacity(0.8))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 32)
-                    }
-                    
-                    Spacer()
-                    
-                    // Create Profile Button
-                    Button {
-                        Task {
-                            await createProfile()
-                        }
-                    } label: {
-                        Group {
-                            if isLoading {
-                                ProgressView()
-                                    .tint(.black)
-                            } else {
-                                Text("Create Profile")
-                                    .font(.system(size: 16, weight: .semibold))
-                            }
-                        }
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 50)
-                        .background(Color.sonexAmber)
-                        .foregroundStyle(.black)
-                        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    }
-                    .padding(.horizontal, 32)
-                    .padding(.bottom, 32)
-                    .disabled(username.trim().isEmpty || isLoading)
+                    .padding(.horizontal, 24)
+                    .padding(.top, 16)
+                    .padding(.bottom, 24)
                 }
+                .scrollDismissesKeyboard(.interactively)
             }
+            // BUG-59: Create Profile stays pinned above the keyboard.
+            .safeAreaInset(edge: .bottom) { createButton }
             .navigationTitle("Profile Setup")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarColorScheme(.dark, for: .navigationBar)
             .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItemGroup(placement: .keyboard) {
+                    Spacer()
+                    Button("Done") { focusedField = nil }
+                        .fontWeight(.semibold)
+                }
+            }
         }
+    }
+
+    /// VIS-29: icon above the title, in the scrolling content (below the
+    /// navigation bar), so nothing overlaps at any text size.
+    private var header: some View {
+        VStack(spacing: 12) {
+            Image(systemName: "person.crop.circle.badge.plus")
+                .font(.system(size: headerIconSize))
+                .foregroundStyle(Color.sonexAccent)
+                .accessibilityHidden(true)
+            
+            Text("Create your profile")
+                .font(.title2.weight(.semibold))
+                .foregroundStyle(Color.sonexMilk)
+                .multilineTextAlignment(.center)
+                .accessibilityAddTraits(.isHeader)
+            
+            Text("Set up your Sonex profile to get started")
+                .font(.body)
+                .foregroundStyle(Color.sonexMilk.opacity(0.75))
+                .multilineTextAlignment(.center)
+        }
+        .frame(maxWidth: .infinity)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var formFields: some View {
+        VStack(spacing: 20) {
+            field("Username", note: "This will be your unique identifier on Sonex") {
+                TextField("Enter username", text: $username)
+                    .sonexFieldStyle()
+                    .textContentType(.username)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .focused($focusedField, equals: .username)
+                    .submitLabel(.next)
+                    .onSubmit { focusedField = .displayName }
+            }
+            
+            field("Display Name (Optional)", note: "This is how others will see you") {
+                TextField("Enter display name", text: $displayName)
+                    .sonexFieldStyle()
+                    .textContentType(.name)
+                    .focused($focusedField, equals: .displayName)
+                    .submitLabel(.next)
+                    .onSubmit { focusedField = .bio }
+            }
+            
+            field("Bio (Optional)", note: "Share something about yourself and your music taste") {
+                TextField("Tell us about yourself", text: $bio, axis: .vertical)
+                    .lineLimit(3...6)
+                    .sonexFieldStyle()
+                    .focused($focusedField, equals: .bio)
+                    .submitLabel(.next)
+                    // BUG-59: a multi-line field takes Return as a new line;
+                    // here Return moves on to Neighborhood instead.
+                    .onChange(of: bio) { _, new in
+                        guard new.contains("\n") else { return }
+                        bio = new.replacingOccurrences(of: "\n", with: "")
+                        focusedField = .neighborhood
+                    }
+            }
+            
+            field("Neighborhood (Optional)", note: "Shown on your profile. Never enter a street address.") {
+                TextField("e.g. Bushwick", text: $neighborhood)
+                    .sonexFieldStyle()
+                    .textContentType(.sublocality)
+                    .focused($focusedField, equals: .neighborhood)
+                    .submitLabel(.done)
+                    .onSubmit { focusedField = nil }
+                    .onChange(of: neighborhood) { _, new in
+                        if new.count > 60 { neighborhood = String(new.prefix(60)) }
+                    }
+            }
+
+            AccountTypePicker(selection: $accountType)
+        }
+    }
+
+    private func field<Input: View>(_ title: String, note: String, @ViewBuilder input: () -> Input) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.headline)
+                .foregroundStyle(Color.sonexMilk)
+            input()
+            Text(note)
+                .font(.caption)
+                .foregroundStyle(Color.sonexMilk.opacity(0.7))
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private var createButton: some View {
+        Button {
+            focusedField = nil
+            Task { await createProfile() }
+        } label: {
+            Group {
+                if isLoading {
+                    ProgressView()
+                        .tint(Color.sonexEspresso)
+                } else {
+                    Text("Create Profile")
+                        .font(.headline)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(minHeight: 50)
+            .background(canCreate ? Color.sonexAccent : Color.sonexMilk.opacity(0.25))
+            .foregroundStyle(Color.sonexEspresso)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        }
+        .disabled(!canCreate)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 12)
+        .background(Color.sonexEspresso.opacity(0.92))
     }
     
     private func createProfile() async {
@@ -2161,29 +2083,34 @@ struct ProfileCreationView: View {
         let trimmedUsername = username.trim()
         let trimmedDisplayName = displayName.trim().isEmpty ? nil : displayName.trim()
         let trimmedBio = bio.trim().isEmpty ? nil : bio.trim()
-        let trimmedAddress = address.trim().isEmpty ? nil : address.trim()
+        let trimmedNeighborhood = neighborhood.trim().isEmpty ? nil : neighborhood.trim()
         
         do {
-            // First create the user profile with username, display name, bio, and address
+            // First create the user profile with username, display name, bio, and neighborhood
             _ = try await dbManager.createUserProfile(
                 username: trimmedUsername,
                 displayName: trimmedDisplayName,
                 bio: trimmedBio,
-                address: trimmedAddress
+                neighborhood: trimmedNeighborhood,
+                accountType: accountType
             )
             
-            // If bio or address is provided, update the profile to include them
-            if trimmedBio != nil || trimmedAddress != nil {
+            // If bio or neighborhood is provided, update the profile to include them
+            if trimmedBio != nil || trimmedNeighborhood != nil {
                 let updatePayload = ProfileUpdatePayload(
                     username: nil,
                     displayName: nil,
                     avatarUrl: nil,
                     bio: trimmedBio,
-                    address: trimmedAddress
+                    neighborhood: trimmedNeighborhood
                 )
                 try await dbManager.updateProfile(updatePayload)
             }
-            
+
+            // They agreed to the Terms + Privacy Policy at sign-up (SNX-28);
+            // record it now that the profile row exists. If this fails, the
+            // Terms screen asks again on the next launch.
+            try? await dbManager.acceptTerms()
             onComplete()
         } catch {
             errorMessage = error.localizedDescription
@@ -2205,18 +2132,13 @@ private extension String {
 
 struct DiscoverPostPreviewCard: View {
     let post: DiscoverPost
-    let showMenu: Bool
-    let onEdit: (() -> Void)?
-    let onDelete: (() -> Void)?
-    
-    @State private var showingMenu = false
-    
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Header with type and menu
             HStack {
                 HStack(spacing: 4) {
-                    Image(systemName: post.type.iconName)
+                    Image(systemName: post.type.icon)
                         .font(.caption)
                         .foregroundStyle(post.type.color)
                     
@@ -2226,16 +2148,6 @@ struct DiscoverPostPreviewCard: View {
                 }
                 
                 Spacer()
-                
-                if showMenu {
-                    Button {
-                        showingMenu = true
-                    } label: {
-                        Image(systemName: "ellipsis")
-                            .font(.caption)
-                            .foregroundStyle(.white.opacity(0.6))
-                    }
-                }
             }
             
             // Content
@@ -2244,45 +2156,46 @@ struct DiscoverPostPreviewCard: View {
                     Text(title)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .lineLimit(2)
                 } else {
                     Text(post.type.displayName)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 
                 if let description = post.description, !description.isEmpty {
                     Text(description)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         .lineLimit(3)
                 }
                 
-                if let address = post.address {
+                if let address = post.visibleAddress {
                     HStack(spacing: 4) {
                         Image(systemName: "location")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         
                         Text(address)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             .lineLimit(1)
                     }
                 }
                 
-                // Time since created
-                if let createdAt = post.createdAt {
+                // Event date, or when a crate drop / scouting post comes down.
+                if let timing = post.timingLabel() {
                     HStack(spacing: 4) {
-                        Image(systemName: "clock")
+                        Image(systemName: post.timingIcon)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
-                        
-                        Text(timeAgoString(from: createdAt))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
+
+                        Text(timing)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
+                            .lineLimit(1)
                     }
                 }
             }
@@ -2293,55 +2206,20 @@ struct DiscoverPostPreviewCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
-        }
-        .confirmationDialog("Post Options", isPresented: $showingMenu, titleVisibility: .visible) {
-            Button("Edit") {
-                onEdit?()
-            }
-            
-            Button("Delete", role: .destructive) {
-                onDelete?()
-            }
-            
-            Button("Cancel", role: .cancel) { }
-        }
-    }
-    
-    private func timeAgoString(from dateString: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        guard let date = formatter.date(from: dateString) else {
-            return "Unknown"
-        }
-        
-        let now = Date()
-        let timeInterval = now.timeIntervalSince(date)
-        
-        if timeInterval < 3600 { // Less than 1 hour
-            let minutes = Int(timeInterval / 60)
-            return "\(minutes)m ago"
-        } else if timeInterval < 86400 { // Less than 1 day
-            let hours = Int(timeInterval / 3600)
-            return "\(hours)h ago"
-        } else { // 1 day or more
-            let days = Int(timeInterval / 86400)
-            return "\(days)d ago"
+                .strokeBorder(Color.sonexMilk.opacity(0.08), lineWidth: 0.5)
         }
     }
 }
 
 struct DiscoverPostRSVPCard: View {
     let postWithRSVP: DiscoverPostWithRSVP
-    let onRemoveRSVP: () -> Void
-    
-    @State private var showingMenu = false
     
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             // Header with type and RSVP status
             HStack {
                 HStack(spacing: 4) {
-                    Image(systemName: postWithRSVP.post.type.iconName)
+                    Image(systemName: postWithRSVP.post.type.icon)
                         .font(.caption)
                         .foregroundStyle(postWithRSVP.post.type.color)
                     
@@ -2374,49 +2252,47 @@ struct DiscoverPostRSVPCard: View {
                     Text(title)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .lineLimit(2)
                 } else {
                     Text(postWithRSVP.post.type.displayName)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 
                 if let description = postWithRSVP.post.description, !description.isEmpty {
                     Text(description)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         .lineLimit(3)
                 }
                 
-                if let address = postWithRSVP.post.address {
+                if let address = postWithRSVP.post.visibleAddress {
                     HStack(spacing: 4) {
                         Image(systemName: "location")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         
                         Text(address)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             .lineLimit(1)
                     }
                 }
                 
-                // Remove RSVP Button
-                Button {
-                    onRemoveRSVP()
-                } label: {
+                if let timing = postWithRSVP.post.timingLabel() {
                     HStack(spacing: 4) {
-                        Image(systemName: "minus.circle")
+                        Image(systemName: postWithRSVP.post.timingIcon)
                             .font(.caption2)
-                        
-                        Text("Remove RSVP")
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
+
+                        Text(timing)
                             .font(.caption2)
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
+                            .lineLimit(1)
                     }
-                    .foregroundStyle(.red.opacity(0.8))
                 }
-                .padding(.top, 4)
             }
         }
         .padding(12)
@@ -2425,224 +2301,7 @@ struct DiscoverPostRSVPCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
-        }
-    }
-}
-
-// MARK: - Edit Discover Post View
-
-struct EditDiscoverPostView: View {
-    let post: DiscoverPost
-    let onComplete: () -> Void
-    
-    @State private var title: String
-    @State private var description: String
-    @State private var isLoading = false
-    @State private var errorMessage: String?
-    
-    private let dbManager = SonexDBManager.shared
-    
-    init(post: DiscoverPost, onComplete: @escaping () -> Void) {
-        self.post = post
-        self.onComplete = onComplete
-        self._title = State(initialValue: post.title ?? "")
-        self._description = State(initialValue: post.description ?? "")
-    }
-    
-    var body: some View {
-        NavigationView {
-            ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
-                
-                VStack(spacing: 24) {
-                    // Header
-                    VStack(spacing: 12) {
-                        HStack(spacing: 8) {
-                            Image(systemName: post.type.iconName)
-                                .font(.system(size: 24))
-                                .foregroundStyle(post.type.color)
-                            
-                            Text("Edit \(post.type.displayName)")
-                                .font(.title2)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(.white)
-                        }
-                        
-                        if let address = post.address {
-                            HStack(spacing: 4) {
-                                Image(systemName: "location")
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
-                                
-                                Text(address)
-                                    .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
-                            }
-                        }
-                    }
-                    .padding(.top, 20)
-                    
-                    // Form Fields
-                    VStack(spacing: 16) {
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Title")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            
-                            TextField("Enter title", text: $title)
-                                .sonexFieldStyle()
-                        }
-                        
-                        VStack(alignment: .leading, spacing: 8) {
-                            Text("Description")
-                                .font(.headline)
-                                .foregroundStyle(.white)
-                            
-                            TextField("Enter description", text: $description, axis: .vertical)
-                                .lineLimit(3...6)
-                                .sonexFieldStyle()
-                        }
-                    }
-                    .padding(.horizontal, 24)
-                    
-                    // Error Message
-                    if let errorMessage = errorMessage {
-                        Text(errorMessage)
-                            .font(.caption)
-                            .foregroundStyle(Color.red.opacity(0.8))
-                            .multilineTextAlignment(.center)
-                            .padding(.horizontal, 24)
-                    }
-                    
-                    Spacer()
-                }
-            }
-            .navigationTitle("Edit Post")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbarColorScheme(.dark, for: .navigationBar)
-            .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") {
-                        onComplete()
-                    }
-                    .foregroundStyle(Color.sonexAmber)
-                }
-                
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        Task {
-                            await saveChanges()
-                        }
-                    } label: {
-                        if isLoading {
-                            ProgressView()
-                                .scaleEffect(0.8)
-                                .tint(Color.sonexAmber)
-                        } else {
-                            Text("Save")
-                                .fontWeight(.semibold)
-                        }
-                    }
-                    .foregroundStyle(Color.sonexAmber)
-                    .disabled(isLoading)
-                }
-            }
-        }
-    }
-    
-    private func saveChanges() async {
-        isLoading = true
-        errorMessage = nil
-        
-        let trimmedTitle = title.trim().isEmpty ? nil : title.trim()
-        let trimmedDescription = description.trim().isEmpty ? nil : description.trim()
-        
-        do {
-            try await dbManager.updateDiscoverPost(
-                post.id,
-                title: trimmedTitle,
-                description: trimmedDescription
-            )
-            
-            onComplete()
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-        
-        isLoading = false
-    }
-}
-
-// MARK: - DiscoverPostType Extension for UI
-
-extension DiscoverPostType {
-    var iconName: String {
-        switch self {
-        case .crateDrop:
-            return "archivebox"
-        case .recordSwap:
-            return "arrow.left.arrow.right"
-        case .collectionSale:
-            return "bag"
-        case .scouting:
-            return "magnifyingglass"
-        case .djSet:
-            return "music.note"
-        case .recordStore:
-            return "building.2"
-        case .listeningBar:
-            return "hifispeaker.2"
-        case .dancingBar:
-            return "figure.socialdance"
-        case .event:
-            return "calendar"
-        }
-    }
-    
-    var color: Color {
-        switch self {
-        case .crateDrop:
-            return Color.sonexAmber
-        case .recordSwap:
-            return Color.orange
-        case .collectionSale:
-            return Color.green
-        case .scouting:
-            return Color.blue
-        case .djSet:
-            return Color.purple
-        case .recordStore:
-            return Color.cyan
-        case .listeningBar:
-            return Color.indigo
-        case .dancingBar:
-            return Color.teal
-        case .event:
-            return Color.red
-        }
-    }
-    
-    var displayName: String {
-        switch self {
-        case .crateDrop:
-            return "Crate Drop"
-        case .recordSwap:
-            return "Record Swap"
-        case .collectionSale:
-            return "Collection Sale"
-        case .scouting:
-            return "Scouting"
-        case .djSet:
-            return "DJ Set"
-        case .recordStore:
-            return "Record Store"
-        case .dancingBar:
-            return "Dancing Bar"
-        case .listeningBar:
-            return "Listening Bar"
-        case .event:
-            return "Event"
+                .strokeBorder(Color.sonexMilk.opacity(0.08), lineWidth: 0.5)
         }
     }
 }
@@ -2661,11 +2320,11 @@ struct SocialDebugView: View {
                     Text("Social Features Debug")
                         .font(.title2)
                         .fontWeight(.bold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("Use this view to diagnose issues with following/followers loading")
                         .font(.subheadline)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                     
                     Button {
                         Task {
@@ -2676,14 +2335,14 @@ struct SocialDebugView: View {
                             if isRunning {
                                 ProgressView()
                                     .scaleEffect(0.8)
-                                    .tint(.white)
+                                    .tint(Color.sonexMilk)
                             }
                             Text(isRunning ? "Running..." : "Run Diagnostics")
                         }
                         .frame(maxWidth: .infinity)
                         .padding()
-                        .background(Color.sonexAmber)
-                        .foregroundStyle(.black)
+                        .background(Color.sonexAccent)
+                        .foregroundStyle(Color.sonexEspresso)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                     }
                     .disabled(isRunning)
@@ -2692,12 +2351,12 @@ struct SocialDebugView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Debug Output:")
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                         
                         ScrollView {
                             Text(debugOutput)
                                 .font(.system(.caption, design: .monospaced))
-                                .foregroundStyle(.white.opacity(0.8))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.8))
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .frame(height: 300)
@@ -2708,7 +2367,7 @@ struct SocialDebugView: View {
                 }
                 .padding()
             }
-            .background(Color.sonexCharcoal)
+            .background(Color.sonexBackground)
             .navigationTitle("Social Debug")
             .navigationBarTitleDisplayMode(.large)
         }

@@ -24,6 +24,9 @@ struct CollectionListView: View {
     @State private var searchResults: [VinylSearchResult] = []
     @State private var isSearching = false
     @State private var searchTask: Task<Void, Never>?
+    /// VIS-27: search is a button beside the stats that opens into a field.
+    @State private var isSearchOpen = false
+    @FocusState private var isSearchFocused: Bool
     
     private let columns = [
         GridItem(.flexible()),
@@ -57,50 +60,22 @@ struct CollectionListView: View {
     
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            TabBackdrop(tab: .collection)
             
             VStack(spacing: 0) {
-                // Header with stats
-                VStack(spacing: 8) {
-                    HStack(spacing: 16) {
-                        StatView(
-                            label: "RECORDS",
-                            value: "\(totalRecords)",
-                            color: .white
-                        )
-                        
-                        
-                        StatView(
-                            label: "CRATES",
-                            value: "\(crates.count)",
-                            color: .white
-                        )
-                        
-                        Spacer()
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.top, 16)
-                    
-                    // Search bar
-                    HStack {
-                        Image(systemName: "magnifyingglass")
-                            .foregroundColor(.white.opacity(0.6))
-                        
-                        TextField("Search your collection...", text: $searchText)
-                            .textFieldStyle(PlainTextFieldStyle())
-                            .foregroundColor(.white)
-                            .onChange(of: searchText) { _ in
-                                performSearchWithDebounce()
-                            }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 12)
-                    .background(Color.sonexSurface)
-                    .cornerRadius(20)
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
+                if !SonexDBManager.shared.isOnline {
+                    // REQ-17: the collection and covers work offline; other tabs need a connection.
+                    Label("Offline — showing your saved collection", systemImage: "wifi.slash")
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.8))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 6)
+                        .background(Color.sonexMilk.opacity(0.08))
+                        .accessibilityAddTraits(.isStaticText)
                 }
-                
+
+                headerRow
+
                 // Content based on search state
                 if !searchText.isEmpty {
                     // Search results view
@@ -109,13 +84,13 @@ struct CollectionListView: View {
                         HStack {
                             Text("SEARCH RESULTS")
                                 .font(.caption)
-                                .foregroundColor(.white.opacity(0.6))
+                                .foregroundColor(Color.sonexMilk.opacity(0.6))
                                 .fontWeight(.medium)
                             
                             if isSearching {
                                 ProgressView()
                                     .scaleEffect(0.7)
-                                    .tint(Color.sonexAmber)
+                                    .tint(Color.sonexAccent)
                                     .padding(.leading, 8)
                             }
                             
@@ -129,13 +104,13 @@ struct CollectionListView: View {
                             VStack(spacing: 12) {
                                 Image(systemName: "music.note.list")
                                     .font(.title2)
-                                    .foregroundColor(.white.opacity(0.4))
+                                    .foregroundColor(Color.sonexMilk.opacity(0.4))
                                 Text("No records found")
                                     .font(.headline)
-                                    .foregroundColor(.white.opacity(0.6))
+                                    .foregroundColor(Color.sonexMilk.opacity(0.6))
                                 Text("Try adjusting your search terms")
                                     .font(.caption)
-                                    .foregroundColor(.white.opacity(0.4))
+                                    .foregroundColor(Color.sonexMilk.opacity(0.4))
                             }
                             .frame(maxHeight: .infinity)
                             .padding()
@@ -152,21 +127,11 @@ struct CollectionListView: View {
                         }
                     }
                 } else {
-                    // Crates section header
-                    HStack {
-                        Text("CRATES")
-                            .font(.caption)
-                            .foregroundColor(.white.opacity(0.6))
-                            .fontWeight(.medium)
-                    }
-                    .padding(.horizontal, 24)
-                    .padding(.bottom, 16)
-                    
                     // Crates grid
                     if isLoading {
                         Spacer()
                         ProgressView()
-                            .tint(Color.sonexAmber)
+                            .tint(Color.sonexAccent)
                         Spacer()
                     } else {
                         ScrollView {
@@ -175,7 +140,7 @@ struct CollectionListView: View {
                                     NavigationLink(destination: SingleCrateView(crate: crate)) {
                                         CrateView(crate: crate)
                                     }
-                                    .buttonStyle(PlainButtonStyle())
+                                    .buttonStyle(CratePressStyle())
                                 }
                             }
                             .padding(.horizontal, 24)
@@ -196,9 +161,10 @@ struct CollectionListView: View {
                         Image(systemName: "plus")
                             .font(.title2)
                             .fontWeight(.medium)
-                            .foregroundColor(.white)
+                            .foregroundColor(Color.sonexMilk)
                             .frame(width: 56, height: 56)
-                            .background(Color.sonexAmber)
+                            // Same Spicy + button as Discover (retro theme).
+                            .background(LinearGradient.sonexSecondaryGradient)
                             .clipShape(Circle())
                             .shadow(color: .black.opacity(0.3), radius: 8, y: 4)
                     }
@@ -207,7 +173,7 @@ struct CollectionListView: View {
                 }
             }
         }
-        .navigationTitle("My Collection")
+        .navigationTitle("Your Crates")
         .navigationBarTitleDisplayMode(.large)
         .toolbarColorScheme(.dark, for: .navigationBar)
         .task {
@@ -215,6 +181,10 @@ struct CollectionListView: View {
         }
         .refreshable {
             await loadCrates(forceRefresh: true)
+        }
+        // BUG-14: crate counts and album stacks must reflect deletions.
+        .onReceive(NotificationCenter.default.publisher(for: .collectionDidChange)) { _ in
+            Task { await loadCrates(forceRefresh: true) }
         }
         .sheet(isPresented: $showingAddCrate) {
             AddCrateSheet {
@@ -225,6 +195,55 @@ struct CollectionListView: View {
         }
     }
     
+    /// Stats and search share one row, so the crates start higher up (VIS-27).
+    private var headerRow: some View {
+        HStack(spacing: 16) {
+            if isSearchOpen {
+                HStack(spacing: 10) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
+                    TextField("Search your crates", text: $searchText)
+                        .focused($isSearchFocused)
+                        .foregroundStyle(Color.sonexMilk)
+                        .tint(Color.sonexAccent)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+                }
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                .background(Color.sonexSurface.opacity(0.92), in: Capsule())
+                .transition(.move(edge: .trailing).combined(with: .opacity))
+            } else {
+                StatView(label: "RECORDS", value: "\(totalRecords)", color: Color.sonexMilk)
+                StatView(label: "CRATES", value: "\(crates.count)", color: Color.sonexMilk)
+                Spacer()
+            }
+
+            Button {
+                withAnimation(.spring(response: 0.3, dampingFraction: 0.85)) { isSearchOpen.toggle() }
+                if isSearchOpen { isSearchFocused = true } else { searchText = "" }
+            } label: {
+                Image(systemName: isSearchOpen ? "xmark" : "magnifyingglass")
+                    .font(.system(size: 17, weight: .semibold))
+                    .foregroundStyle(Color.sonexMilk)
+                    .frame(width: 44, height: 44)
+                    .background(Color.sonexSurface.opacity(0.92), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(isSearchOpen ? "Close search" : "Search your crates")
+        }
+        .frame(minHeight: 44)
+        .padding(.horizontal, 24)
+        .padding(.top, 4)
+        .padding(.bottom, 12)
+        .onChange(of: searchText) { performSearchWithDebounce() }
+        // A search typed before the crates finished loading found nothing;
+        // run it again once they arrive.
+        .onChange(of: crates.map(\.id)) {
+            if !searchText.isEmpty { performSearchWithDebounce() }
+        }
+    }
+
     @MainActor
     private func loadCrates(forceRefresh: Bool = false) async {
         isLoading = true
@@ -391,24 +410,22 @@ struct SearchResultRowView: View {
                     .frame(width: 50, height: 50)
                     .overlay(
                         RoundedRectangle(cornerRadius: 8)
-                            .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
+                            .strokeBorder(Color.sonexMilk.opacity(0.1), lineWidth: 0.5)
                     )
                     .overlay {
                         if let coverArtUrl = result.vinyl.coverArtUrl, !coverArtUrl.isEmpty {
-                            AsyncImage(url: URL(string: coverArtUrl)) { image in
-                                image
-                                    .resizable()
-                                    .aspectRatio(contentMode: .fill)
-                            } placeholder: {
+                            // Disk-cached so search results show covers offline (SNX-30).
+                            CachedAsyncImageView(url: coverArtUrl) {
                                 Image(systemName: "music.note")
                                     .font(.title3)
-                                    .foregroundColor(.white.opacity(0.4))
+                                    .foregroundColor(Color.sonexMilk.opacity(0.4))
                             }
+                            .aspectRatio(contentMode: .fill)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                         } else {
                             Image(systemName: "music.note")
                                 .font(.title3)
-                                .foregroundColor(.white.opacity(0.4))
+                                .foregroundColor(Color.sonexMilk.opacity(0.4))
                         }
                     }
                 
@@ -416,27 +433,27 @@ struct SearchResultRowView: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(result.vinyl.title)
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(Color.sonexMilk)
                         .lineLimit(1)
                     
                     Text(result.vinyl.artist)
                         .font(.subheadline)
-                        .foregroundColor(Color.sonexAmber)
+                        .foregroundColor(Color.sonexAccent)
                         .lineLimit(1)
                     
                     HStack(spacing: 4) {
                         Text("in \(result.crateName)")
                             .font(.caption)
-                            .foregroundColor(.white.opacity(0.6))
+                            .foregroundColor(Color.sonexMilk.opacity(0.6))
                         
                         if let year = result.vinyl.year {
                             Text("•")
                                 .font(.caption)
-                                .foregroundColor(.white.opacity(0.4))
+                                .foregroundColor(Color.sonexMilk.opacity(0.4))
                             
                             Text(String(year))
                                 .font(.caption)
-                                .foregroundColor(.white.opacity(0.6))
+                                .foregroundColor(Color.sonexMilk.opacity(0.6))
                         }
                     }
                 }
@@ -446,7 +463,7 @@ struct SearchResultRowView: View {
                 // Navigation arrow
                 Image(systemName: "chevron.right")
                     .font(.caption)
-                    .foregroundColor(.white.opacity(0.3))
+                    .foregroundColor(Color.sonexMilk.opacity(0.3))
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
@@ -454,7 +471,7 @@ struct SearchResultRowView: View {
             .cornerRadius(12)
             .overlay(
                 RoundedRectangle(cornerRadius: 12)
-                    .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
+                    .strokeBorder(Color.sonexMilk.opacity(0.1), lineWidth: 0.5)
             )
         }
         .buttonStyle(PlainButtonStyle())
@@ -470,7 +487,7 @@ struct StatView: View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(.caption2)
-                .foregroundColor(.white.opacity(0.6))
+                .foregroundColor(Color.sonexMilk.opacity(0.6))
                 .fontWeight(.medium)
             
             Text(value)
@@ -481,107 +498,22 @@ struct StatView: View {
     }
 }
 
+/// A crate on the Crates tab (VIS-16): the painted crate with its first
+/// covers peeking out. Covers come from the offline collection cache.
 struct CrateView: View {
     let crate: CrateWithCount
-    
-    var body: some View {
-        VStack(spacing: 0) {
-            // Record spines section
-            VStack(spacing: 0) {
-                // Colorful record spines
-                RecordSpinesView(count: crate.recordCount)
-                    .frame(height: 40)
-                    .padding(.horizontal, 20)
-                
-                // Crate body
-                ZStack {
-                    // Crate image background
-                    Image("crate") // Using the crate asset from your project
-                        .resizable()
-                        .aspectRatio(contentMode: .fit)
-                        .frame(height: 100)
-                        .clipped()
-                    
-                    // Crate label overlay
-                    VStack {
-                        Text(crate.name)
-                            .font(.caption)
-                            .fontWeight(.medium)
-                            .foregroundColor(getCrateLabelColor())
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .background(getCrateLabelBackground())
-                            .cornerRadius(4)
-                        
-                        // Record count
-                        Text("\(crate.recordCount) records")
-                            .font(.caption2)
-                            .fontWeight(.regular)
-                            .foregroundColor(.white.opacity(0.8))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(.black.opacity(0.6))
-                            .cornerRadius(3)
-                            .padding(.bottom, 8)
-                    }
-                }
-                .frame(height: 80)
-            }
-            .background(Color.sonexSurface)
-            .cornerRadius(8)
-            .overlay(
-                RoundedRectangle(cornerRadius: 8)
-                    .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
-            )
-        }
-    }
-    
-    private func getCrateLabelColor() -> Color {
-        switch crate.name {
-        case "For Sale":
-            return Color.sonexAmber
-        case "Funk":
-            return .orange
-        default:
-            return .white
-        }
-    }
-    
-    private func getCrateLabelBackground() -> Color {
-        return .black.opacity(0.8)
-    }
-}
+    @State private var coverURLs: [String] = []
 
-struct RecordSpinesView: View {
-    let count: Int
-    
-    // Predefined colors for record spines
-    private let spineColors: [Color] = [
-        .red, .blue, .green, .purple, .orange, .pink,
-        .yellow, .cyan, .mint, .indigo, .teal, .brown
-    ]
-    
     var body: some View {
-        HStack(spacing: 1) {
-            ForEach(0..<min(count, 20), id: \.self) { index in
-                Rectangle()
-                    .fill(spineColors[index % spineColors.count])
-                    .frame(width: CGFloat.random(in: 2...5))
-            }
-            
-            if count == 0 {
-                // Empty state - show a few muted spines
-                ForEach(0..<5, id: \.self) { _ in
-                    Rectangle()
-                        .fill(Color.white.opacity(0.1))
-                        .frame(width: CGFloat.random(in: 2...4))
+        PaintedCrateView(name: crate.name, recordCount: crate.recordCount, coverURLs: coverURLs)
+            .task(id: "\(crate.id)-\(crate.recordCount)") {
+                guard crate.recordCount > 0,
+                      let entries = try? await SonexDBManager.shared.fetchVinylEntries(inCrate: crate.id) else {
+                    coverURLs = []
+                    return
                 }
+                coverURLs = Array(entries.compactMap(\.coverArtUrl).prefix(4))
             }
-            
-            Spacer(minLength: 0)
-        }
-        .frame(maxWidth: .infinity)
-        .clipped()
     }
 }
 
@@ -589,6 +521,7 @@ struct AddCrateSheet: View {
     @Environment(\.dismiss) private var dismiss
     @State private var crateName = ""
     @State private var isCreating = false
+    @State private var errorMessage: String?
     
     let onCrateCreated: () -> Void
     
@@ -599,30 +532,30 @@ struct AddCrateSheet: View {
     var body: some View {
         NavigationView {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 24) {
                     Text("Create a new crate to organize your vinyl collection")
                         .font(.body)
-                        .foregroundColor(.white.opacity(0.8))
+                        .foregroundColor(Color.sonexMilk.opacity(0.8))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal)
                     
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Crate Name")
                             .font(.headline)
-                            .foregroundColor(.white)
+                            .foregroundColor(Color.sonexMilk)
                         
                         TextField("Enter crate name", text: $crateName)
                             .textFieldStyle(PlainTextFieldStyle())
-                            .foregroundColor(.white)
+                            .foregroundColor(Color.sonexMilk)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                             .background(Color.sonexSurface)
                             .cornerRadius(8)
                             .overlay(
                                 RoundedRectangle(cornerRadius: 8)
-                                    .strokeBorder(Color.white.opacity(0.1), lineWidth: 0.5)
+                                    .strokeBorder(Color.sonexMilk.opacity(0.1), lineWidth: 0.5)
                             )
                     }
                     .padding(.horizontal)
@@ -634,7 +567,7 @@ struct AddCrateSheet: View {
                             if isCreating {
                                 ProgressView()
                                     .scaleEffect(0.8)
-                                    .tint(.white)
+                                    .tint(Color.sonexMilk)
                             } else {
                                 Image(systemName: "plus")
                             }
@@ -642,26 +575,29 @@ struct AddCrateSheet: View {
                             Text(isCreating ? "Creating..." : "Create Crate")
                         }
                         .font(.headline)
-                        .foregroundColor(.white)
+                        .foregroundColor(Color.sonexTextOnAccent)
                         .frame(maxWidth: .infinity)
                         .padding()
-                        .background(Color.sonexAmber)
+                        .background(Color.sonexAccent)
                         .cornerRadius(12)
                     }
                     .disabled(crateName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isCreating)
+                    // SNX-94: no crates until the profile exists.
+                    .requiresProfileSetup()
                     .padding(.horizontal)
                 }
                 .padding(.vertical)
             }
             .navigationTitle("New Crate")
             .navigationBarTitleDisplayMode(.inline)
+            .errorAlert($errorMessage, title: "Couldn't create crate")
             .toolbarColorScheme(.dark, for: .navigationBar)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundColor(.white)
+                    .foregroundColor(Color.sonexMilk)
                 }
             }
         }
@@ -679,8 +615,7 @@ struct AddCrateSheet: View {
                     onCrateCreated()
                 }
             } catch {
-                print("Failed to create crate: \(error)")
-                // TODO: Show error alert
+                errorMessage = error.localizedDescription
             }
             
             isCreating = false

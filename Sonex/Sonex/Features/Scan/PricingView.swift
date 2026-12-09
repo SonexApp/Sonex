@@ -12,6 +12,7 @@ struct PricingView: View {
     @Bindable var registrationData: VinylRegistrationData
     @State private var dbManager = SonexDBManager.shared
     @State private var isRegistering = false
+    @State private var saveError: String?
     @FocusState private var isPriceFocused: Bool
     
     var body: some View {
@@ -29,7 +30,7 @@ struct PricingView: View {
                             albumCoverPlaceholder
                         }
                         .frame(width: 60, height: 60)
-                        .clipShape(RoundedRectangle(cornerRadius: 4))
+                        .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
                     } else {
                         albumCoverPlaceholder
                     }
@@ -37,24 +38,24 @@ struct PricingView: View {
                     VStack(alignment: .leading, spacing: 2) {
                         Text(registrationData.title)
                             .font(.headline)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                             .lineLimit(1)
                         
                         Text(registrationData.artist)
                             .font(.subheadline)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                             .lineLimit(1)
                         
                         if let grade = registrationData.mediaGrade {
                             HStack(spacing: 4) {
                                 Text("\(grade.rawValue) condition")
                                 Circle()
-                                    .fill(.white.opacity(0.3))
+                                    .fill(Color.sonexMilk.opacity(0.3))
                                     .frame(width: 4, height: 4)
 //                                Text("US 1st pressing")
                             }
                             .font(.caption)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         }
                     }
                     
@@ -76,15 +77,15 @@ struct PricingView: View {
                                 Text("WISHLIST ITEM")
                                     .font(.caption)
                                     .fontWeight(.medium)
-                                    .foregroundStyle(.white.opacity(0.7))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
                                 
                                 Text("Adding to Wishlist")
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                                 
                                 Text("This record will be saved to your wishlist for future purchase")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.5))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             }
                             
                             Spacer()
@@ -95,28 +96,29 @@ struct PricingView: View {
                     }
                 }
                 
-                // List for Sale Toggle
+                // List for Sale Toggle (collection adds only; VIS-31)
+                if !registrationData.isWishlist {
                 VStack(spacing: 16) {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text("LISTING")
                                 .font(.caption)
                                 .fontWeight(.medium)
-                                .foregroundStyle(.white.opacity(0.7))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.7))
                             
                             Text("List for Sale")
                                 .font(.headline)
-                                .foregroundStyle(registrationData.isWishlist ? .white.opacity(0.5) : .white)
+                                .foregroundStyle(registrationData.isWishlist ? Color.sonexMilk.opacity(0.5) : Color.sonexMilk)
                             
                             Text(registrationData.isWishlist ? "Not available for wishlist items" : "Other collectors will see this record")
                                 .font(.caption)
-                                .foregroundStyle(.white.opacity(0.5))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         }
                         
                         Spacer()
                         
                         Toggle("", isOn: $registrationData.forSale)
-                            .toggleStyle(SwitchToggleStyle(tint: Color.sonexAmber))
+                            .toggleStyle(SwitchToggleStyle(tint: Color.sonexAccent))
                             .disabled(registrationData.isWishlist)
                     }
                     .padding()
@@ -129,7 +131,7 @@ struct PricingView: View {
                             HStack {
                                 Text("Your Price")
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                                 Spacer()
                             }
                             
@@ -151,18 +153,18 @@ struct PricingView: View {
                             VStack(alignment: .leading, spacing: 8) {
                                 Text("Or enter custom price:")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.7))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.7))
                                 
                                 HStack {
                                     Text("$")
                                         .font(.title3)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                     
                                     TextField("185", value: $registrationData.askingPrice, format: .number)
                                         .keyboardType(.decimalPad)
                                         .focused($isPriceFocused)
                                         .font(.title3)
-                                        .foregroundStyle(.white)
+                                        .foregroundStyle(Color.sonexMilk)
                                 }
                                 .padding(.horizontal, 16)
                                 .padding(.vertical, 12)
@@ -178,6 +180,7 @@ struct PricingView: View {
                 }
                 .padding(.horizontal)
                 .animation(.easeInOut(duration: 0.3), value: registrationData.forSale)
+                }
                 
                 Spacer(minLength: 100)
             }
@@ -185,14 +188,20 @@ struct PricingView: View {
         }
         .safeAreaInset(edge: .bottom) {
             VStack(spacing: 12) {
-                
+                if let saveError {
+                    Text(saveError)
+                        .font(.footnote)
+                        .foregroundStyle(Color.sonexError)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
+                }
                 Button(action: {
                     registerVinyl()
                 }) {
                     HStack {
                         if isRegistering {
                             ProgressView()
-                                .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexCharcoal))
+                                .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexBackground))
                                 .scaleEffect(0.8)
                         }
                         
@@ -201,15 +210,15 @@ struct PricingView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
-                    .foregroundStyle(Color.sonexCharcoal)
-                    .background(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexBackground)
+                    .background(Color.sonexAccent)
                     .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .disabled(isRegistering)
                 .padding(.horizontal)
             }
             .padding(.bottom)
-            .background(Color.sonexCharcoal)
+            .background(Color.sonexBackground)
         }
         .onTapGesture {
             isPriceFocused = false
@@ -223,7 +232,7 @@ struct PricingView: View {
             .overlay {
                 Image(systemName: "music.note")
                     .font(.title3)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
             }
     }
     
@@ -256,6 +265,7 @@ struct PricingView: View {
         guard !isRegistering else { return }
         
         isRegistering = true
+        saveError = nil
         
         Task {
             do {
@@ -277,11 +287,11 @@ struct PricingView: View {
                 
                 print("📦 [registerVinyl] Adding \(registrationData.isWishlist ? "wishlist" : "owned") item to \(crateName) crate")
                 
-                let vinyl = try await dbManager.registerVinyl(
+                var vinyl = try await dbManager.registerVinyl(
                     title: registrationData.title,
                     artist: registrationData.artist,
                     crateId: targetCrateId,
-                    discogsId: registrationData.discogsId,
+                    musicBrainzReleaseId: registrationData.musicBrainzId,
                     nfcTagHash: registrationData.nfcTagHash,
                     label: registrationData.label.isEmpty ? nil : registrationData.label,
                     year: registrationData.year,
@@ -299,7 +309,13 @@ struct PricingView: View {
                     editionNotes: registrationData.editionNotes.isEmpty ? nil : registrationData.editionNotes,
                     sleeveGrade: registrationData.sleeveGrade
                 )
-                
+
+                // SNX-100: no cover (manual entry, or none chosen) gets its
+                // own generated sleeve. Offline, it's made on a later visit.
+                if let sleeveUrl = await dbManager.generateSleeveIfMissing(for: vinyl) {
+                    vinyl.coverArtUrl = sleeveUrl
+                }
+
                 await MainActor.run {
                     print("🎵 Successfully registered vinyl: \(vinyl.title)")
                     print("📄 Current step before nextStep(): \(registrationData.currentStep)")
@@ -312,12 +328,10 @@ struct PricingView: View {
                 await MainActor.run {
                     print("❌ Failed to register vinyl: \(error)")
                     print("📄 Current step during error: \(registrationData.currentStep)")
-                    // Handle error - could show alert
+                    saveError = "Couldn't save this record: \(error.localizedDescription)"
                     isRegistering = false
                 }
             }
-            
-            registrationData.nextStep()
         }
     }
 }
@@ -334,8 +348,8 @@ struct PriceButton: View {
                 .fontWeight(.semibold)
                 .frame(maxWidth: .infinity)
                 .frame(height: 44)
-                .foregroundStyle(isSelected ? Color.sonexCharcoal : .white)
-                .background(isSelected ? Color.sonexAmber : Color.sonexSurface)
+                .foregroundStyle(isSelected ? Color.sonexBackground : Color.sonexMilk)
+                .background(isSelected ? Color.sonexAccent : Color.sonexSurface)
                 .clipShape(RoundedRectangle(cornerRadius: 8))
         }
     }

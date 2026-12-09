@@ -13,6 +13,7 @@ struct UserDetailsView: View {
     private let dbManager = SonexDBManager.shared
     
     @State private var userProfile: SonexUser?
+    @State private var selectedPost: DiscoverPost?
     @State private var userStats: UserStats?
     @State private var isLoadingProfile = false
     @State private var isLoadingStats = false
@@ -25,20 +26,31 @@ struct UserDetailsView: View {
     @State private var userRSVPPosts: [DiscoverPostWithRSVP] = []
     @State private var isLoadingDiscoverPosts = false
     @State private var isLoadingRSVPPosts = false
+
+    // SNX-98: their Wishlist and For Sale crates.
+    @State private var showcaseCrates: [ShowcaseCrate] = []
+    @State private var openCrate: ShowcaseCrate?
     
     @Environment(\.dismiss) private var dismiss
     
     var body: some View {
+        content.errorAlert($actionError)
+    }
+
+    /// Follow / unfollow failures (REQ-18).
+    @State private var actionError: String?
+
+    private var content: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             
             if isLoadingProfile {
                 VStack(spacing: 16) {
                     ProgressView()
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                     Text("Loading profile...")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
             } else if let userProfile = userProfile {
                 ScrollView {
@@ -51,19 +63,26 @@ struct UserDetailsView: View {
                             // User Names
                             Text(userProfile.displayName ?? userProfile.username)
                                 .font(.headline)
-                                .foregroundStyle(.white)
-                            
+                                .foregroundStyle(Color.sonexMilk)
+
+                            if userProfile.isSignature { SignaturePill() }
+
                             Text("@\(userProfile.username)")
                                 .font(.subheadline)
-                                .foregroundStyle(.white.opacity(0.8))
+                                .foregroundStyle(Color.sonexMilk.opacity(0.8))
                             
                             // Bio section
                             if let bio = userProfile.bio, !bio.isEmpty {
                                 Text(bio)
                                     .font(.body)
-                                    .foregroundStyle(.white.opacity(0.8))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.8))
                                     .multilineTextAlignment(.center)
                                     .padding(.horizontal, 16)
+                            }
+
+                            // SNX-95: a Business links the venues it claimed.
+                            if userProfile.isBusiness {
+                                ClaimedVenueLinks(userId: userProfile.id) { selectedPost = $0 }
                             }
                             
                             // Follow/Unfollow Button (only show if not current user)
@@ -78,6 +97,12 @@ struct UserDetailsView: View {
                             }
                         }
                         
+                        // SNX-98: their Wishlist and For Sale crates.
+                        if !isCurrentUser && !showcaseCrates.isEmpty {
+                            showcaseCratesSection
+                                .padding(.horizontal, 16)
+                        }
+
                         // Discover Posts Sections
                         VStack(spacing: 24) {
                             // User's Created Posts Section
@@ -97,34 +122,48 @@ struct UserDetailsView: View {
                 VStack(spacing: 16) {
                     Image(systemName: "person.slash")
                         .font(.system(size: 48))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("User not found")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("This user may have been deleted or does not exist")
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
             }
         }
-        .navigationTitle(userProfile?.username ?? "User Profile")
+        .navigationTitle(userProfile?.username ?? "Profile")
         .navigationBarTitleDisplayMode(.inline)
+        // Tapping a post or an RSVP opens post details (owner, Dec 1).
+        .sheet(item: $selectedPost) { DiscoverPostDetailView(post: $0) }
+        // SNX-98a/b: Wishlist gets ownership badges; For Sale is the Discover stack.
+        .sheet(item: $openCrate, onDismiss: { Task { await loadShowcaseCrates() } }) { showcase in
+            PublicCrateView(crate: showcase.crate, mode: showcase.isWishlist ? .wishlist : .listing)
+        }
         .toolbarColorScheme(.dark, for: .navigationBar)
+        .toolbar {
+            if let userProfile, currentUser != nil, !isCurrentUser {
+                ToolbarItem(placement: .topBarTrailing) {
+                    // Report / block (SNX-29). Blocking leaves the profile.
+                    UserSafetyMenu(user: userProfile) { dismiss() }
+                }
+            }
+        }
         .onAppear {
             Task {
                 await loadAllData()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("UserStatsDidChange"))) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: .userStatsDidChange)) { _ in
             Task {
                 await loadUserStats()
             }
         }
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ViewedUserStatsDidChange"))) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: .viewedUserStatsDidChange)) { notification in
             if let userInfo = notification.object as? [String: String],
                let notificationUserId = userInfo["userId"],
                notificationUserId == userId {
@@ -140,29 +179,7 @@ struct UserDetailsView: View {
 // MARK: - View Components
 extension UserDetailsView {
     private func userAvatarView(for user: SonexUser) -> some View {
-        Circle()
-            .fill(avatarColor(for: user))
-            .frame(width: 80, height: 80)
-            .overlay {
-                Text(avatarInitials(for: user))
-                    .font(.system(size: 24, weight: .semibold))
-                    .foregroundStyle(.black)
-            }
-    }
-    
-    private func avatarInitials(for user: SonexUser) -> String {
-        let displayName = user.displayName ?? user.username
-        return String(displayName.prefix(2).uppercased())
-    }
-    
-    private func avatarColor(for user: SonexUser) -> Color {
-        let colors: [Color] = [
-            Color.orange, Color.green, Color.blue, Color.purple,
-            Color.pink, Color.cyan, Color.mint, Color.indigo,
-            Color.sonexAmber
-        ]
-        let index = abs(user.username.hashValue) % colors.count
-        return colors[index]
+        AvatarView(user: user, size: 80)
     }
     
     private var followButton: some View {
@@ -174,7 +191,7 @@ extension UserDetailsView {
             HStack(spacing: 8) {
                 if isUpdatingFollowStatus {
                     ProgressView()
-                        .tint(.black)
+                        .tint(Color.sonexEspresso)
                         .scaleEffect(0.8)
                 } else {
                     Image(systemName: isFollowing ? "person.fill.checkmark" : "person.fill.badge.plus")
@@ -184,15 +201,15 @@ extension UserDetailsView {
                         .font(.system(size: 16, weight: .semibold))
                 }
             }
-            .foregroundStyle(isFollowing ? .white : .black)
+            .foregroundStyle(isFollowing ? Color.sonexMilk : .black)
             .padding(.horizontal, 20)
             .padding(.vertical, 8)
-            .background(isFollowing ? Color.sonexSurface : Color.sonexAmber)
+            .background(isFollowing ? Color.sonexSurface : Color.sonexAccent)
             .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             .overlay {
                 if isFollowing {
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .strokeBorder(.white.opacity(0.2), lineWidth: 1)
+                        .strokeBorder(Color.sonexMilk.opacity(0.2), lineWidth: 1)
                 }
             }
         }
@@ -206,14 +223,14 @@ extension UserDetailsView {
             HStack {
                 Text("Discover Posts")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 
                 Spacer()
                 
                 if isLoadingDiscoverPosts {
                     ProgressView()
                         .scaleEffect(0.8)
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                 }
             }
             
@@ -221,11 +238,11 @@ extension UserDetailsView {
                 VStack(spacing: 8) {
                     Image(systemName: "location.circle")
                         .font(.system(size: 24))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("No discover posts yet")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 80)
@@ -235,7 +252,10 @@ extension UserDetailsView {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(userDiscoverPosts.prefix(10)) { post in
-                            UserDiscoverPostPreviewCard(post: post)
+                            Button { selectedPost = post } label: {
+                                UserDiscoverPostPreviewCard(post: post)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -244,19 +264,44 @@ extension UserDetailsView {
         }
     }
     
+    /// SNX-98: painted crates like the Crates tab; tap opens the crate stack.
+    private var showcaseCratesSection: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Crates")
+                .font(.headline)
+                .foregroundStyle(Color.sonexMilk)
+                .accessibilityAddTraits(.isHeader)
+
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 16), GridItem(.flexible(), spacing: 16)],
+                      spacing: 16) {
+                ForEach(showcaseCrates) { showcase in
+                    Button { openCrate = showcase } label: {
+                        PaintedCrateView(name: showcase.crate.name,
+                                         recordCount: showcase.records.count,
+                                         coverURLs: Array(showcase.records.compactMap(\.coverArtUrl).prefix(4)))
+                    }
+                    .buttonStyle(CratePressStyle())
+                    .disabled(showcase.records.isEmpty)
+                    .accessibilityLabel("\(showcase.crate.name), \(showcase.records.count) records")
+                    .accessibilityHint(showcase.records.isEmpty ? "Empty" : "Opens the crate")
+                }
+            }
+        }
+    }
+
     private var rsvpPostsSection: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 Text("Events & RSVPs")
                     .font(.headline)
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 
                 Spacer()
                 
                 if isLoadingRSVPPosts {
                     ProgressView()
                         .scaleEffect(0.8)
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                 }
             }
             
@@ -264,11 +309,11 @@ extension UserDetailsView {
                 VStack(spacing: 8) {
                     Image(systemName: "calendar.circle")
                         .font(.system(size: 24))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("No RSVPs yet")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 .frame(maxWidth: .infinity)
                 .frame(height: 80)
@@ -278,7 +323,10 @@ extension UserDetailsView {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 12) {
                         ForEach(userRSVPPosts.prefix(10)) { rsvpPost in
-                            UserRSVPPostPreviewCard(postWithRSVP: rsvpPost)
+                            Button { selectedPost = rsvpPost.post } label: {
+                                UserRSVPPostPreviewCard(postWithRSVP: rsvpPost)
+                            }
+                            .buttonStyle(.plain)
                         }
                     }
                     .padding(.horizontal, 16)
@@ -321,7 +369,16 @@ extension UserDetailsView {
             group.addTask {
                 await self.loadFollowingStatus()
             }
+            group.addTask {
+                await self.loadShowcaseCrates()
+            }
         }
+    }
+
+    @MainActor
+    private func loadShowcaseCrates() async {
+        // Shown when it loads; the rest of the profile doesn't depend on it.
+        showcaseCrates = (try? await dbManager.fetchShowcaseCrates(ownerId: userId)) ?? showcaseCrates
     }
     
     @MainActor
@@ -465,26 +522,13 @@ extension UserDetailsView {
             
             // Refresh following status to ensure consistency
             await loadFollowingStatus()
-            
-            // Post notification to refresh ProfileTabView stats (current user's stats)
-            print("Posting notification to refresh current user's stats")
-            NotificationCenter.default.post(name: Notification.Name("UserStatsDidChange"), object: nil)
-            
-            // Post notification to refresh following lists
-            print("Posting notification to refresh following lists")
-            NotificationCenter.default.post(name: Notification.Name("FollowingListDidChange"), object: nil)
-            
-            // Also post a specific notification for the viewed user if needed
-            print("Posting notification for viewed user stats change")
-            NotificationCenter.default.post(name: Notification.Name("ViewedUserStatsDidChange"), object: ["userId": userId])
-            
+
         } catch {
             print("Failed to toggle follow status: \(error)")
             // Revert the UI state on error
             isFollowing = previousFollowingState
             
-            // TODO: Show error alert to user
-            // For now, we'll just log the error and revert the state
+            actionError = error.localizedDescription
         }
         
         isUpdatingFollowStatus = false
@@ -501,10 +545,12 @@ struct UserStatsDisplayView: View {
     
     var body: some View {
         VStack(spacing: 16) {
-            // First row: Crates and Exchanges (non-interactive)
-            HStack(spacing: 32) {
+            // First row: Crates and Exchanges, with Records owned beside
+            // them as a smaller stat (VIS-30).
+            HStack(alignment: .firstTextBaseline, spacing: 28) {
                 StatDisplayItemView(value: stats.cratesCount, title: "Crates")
                 StatDisplayItemView(value: stats.exchangesCount, title: "Exchanges")
+                StatDisplayItemView(value: stats.totalRecordsCount, title: "Records", isCompact: false)
             }
             
             // Second row: Following and Followers (temporarily disabled)
@@ -513,11 +559,11 @@ struct UserStatsDisplayView: View {
                     Text("\(stats.followingCount)")
                         .font(.title2)
                         .fontWeight(.bold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("Following")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
@@ -528,36 +574,20 @@ struct UserStatsDisplayView: View {
                     Text("\(stats.followersCount)")
                         .font(.title2)
                         .fontWeight(.bold)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("Followers")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 12)
                 .background(Color.sonexSurface)
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            
-            // Third row: Total Records Owned (non-interactive)
-            VStack(spacing: 4) {
-                Text("\(stats.totalRecordsCount)")
-                    .font(.title2)
-                    .fontWeight(.bold)
-                    .foregroundStyle(.white)
-                
-                Text("Records Owned")
-                    .font(.caption)
-                    .foregroundStyle(.white.opacity(0.6))
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(Color.sonexSurface)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
         .padding(.horizontal, 16)
-        .onReceive(NotificationCenter.default.publisher(for: Notification.Name("ViewedUserStatsDidChange"))) { notification in
+        .onReceive(NotificationCenter.default.publisher(for: .viewedUserStatsDidChange)) { notification in
             if let userInfo = notification.object as? [String: String],
                let notificationUserId = userInfo["userId"],
                notificationUserId == userId {
@@ -571,18 +601,21 @@ struct UserStatsDisplayView: View {
 struct StatDisplayItemView: View {
     let value: Int
     let title: String
+    /// VIS-30: a secondary stat (Records owned) is a size smaller.
+    var isCompact = false
     
     var body: some View {
         VStack(spacing: 4) {
             Text("\(value)")
-                .font(.title2)
+                .font(isCompact ? .headline : .title2)
                 .fontWeight(.bold)
-                .foregroundStyle(.white)
+                .foregroundStyle(Color.sonexMilk.opacity(isCompact ? 0.85 : 1))
             
             Text(title)
-                .font(.caption)
-                .foregroundStyle(.white.opacity(0.6))
+                .font(isCompact ? .caption2 : .caption)
+                .foregroundStyle(Color.sonexMilk.opacity(0.75))
         }
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -594,7 +627,7 @@ struct UserDiscoverPostPreviewCard: View {
         VStack(alignment: .leading, spacing: 8) {
             // Header with type
             HStack(spacing: 4) {
-                Image(systemName: post.type.iconName)
+                Image(systemName: post.type.icon)
                     .font(.caption)
                     .foregroundStyle(post.type.color)
                 
@@ -611,45 +644,46 @@ struct UserDiscoverPostPreviewCard: View {
                     Text(title)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .lineLimit(2)
                 } else {
                     Text(post.type.displayName)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 
                 if let description = post.description, !description.isEmpty {
                     Text(description)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         .lineLimit(3)
                 }
                 
-                if let address = post.address {
+                if let address = post.visibleAddress {
                     HStack(spacing: 4) {
                         Image(systemName: "location")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         
                         Text(address)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             .lineLimit(1)
                     }
                 }
                 
                 // Time since created
-                if let createdAt = post.createdAt {
+                if let timing = post.timingLabel() {
                     HStack(spacing: 4) {
-                        Image(systemName: "clock")
+                        Image(systemName: post.timingIcon)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
-                        
-                        Text(timeAgoString(from: createdAt))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
+
+                        Text(timing)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
+                            .lineLimit(1)
                     }
                 }
             }
@@ -660,28 +694,7 @@ struct UserDiscoverPostPreviewCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
-        }
-    }
-    
-    private func timeAgoString(from dateString: String) -> String {
-        let formatter = ISO8601DateFormatter()
-        guard let date = formatter.date(from: dateString) else {
-            return "Unknown"
-        }
-        
-        let now = Date()
-        let timeInterval = now.timeIntervalSince(date)
-        
-        if timeInterval < 3600 { // Less than 1 hour
-            let minutes = Int(timeInterval / 60)
-            return "\(minutes)m ago"
-        } else if timeInterval < 86400 { // Less than 1 day
-            let hours = Int(timeInterval / 3600)
-            return "\(hours)h ago"
-        } else { // 1 day or more
-            let days = Int(timeInterval / 86400)
-            return "\(days)d ago"
+                .strokeBorder(Color.sonexMilk.opacity(0.08), lineWidth: 0.5)
         }
     }
 }
@@ -695,7 +708,7 @@ struct UserRSVPPostPreviewCard: View {
             // Header with type and RSVP status
             HStack {
                 HStack(spacing: 4) {
-                    Image(systemName: postWithRSVP.post.type.iconName)
+                    Image(systemName: postWithRSVP.post.type.icon)
                         .font(.caption)
                         .foregroundStyle(postWithRSVP.post.type.color)
                     
@@ -728,31 +741,44 @@ struct UserRSVPPostPreviewCard: View {
                     Text(title)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                         .lineLimit(2)
                 } else {
                     Text(postWithRSVP.post.type.displayName)
                         .font(.subheadline)
                         .fontWeight(.medium)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                 }
                 
                 if let description = postWithRSVP.post.description, !description.isEmpty {
                     Text(description)
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         .lineLimit(3)
                 }
                 
-                if let address = postWithRSVP.post.address {
+                if let address = postWithRSVP.post.visibleAddress {
                     HStack(spacing: 4) {
                         Image(systemName: "location")
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                         
                         Text(address)
                             .font(.caption2)
-                            .foregroundStyle(.white.opacity(0.5))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
+                            .lineLimit(1)
+                    }
+                }
+
+                if let timing = postWithRSVP.post.timingLabel() {
+                    HStack(spacing: 4) {
+                        Image(systemName: postWithRSVP.post.timingIcon)
+                            .font(.caption2)
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
+
+                        Text(timing)
+                            .font(.caption2)
+                            .foregroundStyle(Color.sonexMilk.opacity(0.5))
                             .lineLimit(1)
                     }
                 }
@@ -764,7 +790,7 @@ struct UserRSVPPostPreviewCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         .overlay {
             RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(.white.opacity(0.08), lineWidth: 0.5)
+                .strokeBorder(Color.sonexMilk.opacity(0.08), lineWidth: 0.5)
         }
     }
 }
@@ -784,28 +810,28 @@ struct UserFollowingOverlayView: View {
     
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             
             if isLoading {
                 VStack(spacing: 16) {
                     ProgressView()
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                     Text("Loading following...")
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
             } else if let errorMessage = errorMessage {
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 48))
-                        .foregroundStyle(Color.red.opacity(0.6))
+                        .foregroundStyle(Color.sonexError.opacity(0.6))
                     
                     Text("Error loading following")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text(errorMessage)
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
@@ -813,40 +839,32 @@ struct UserFollowingOverlayView: View {
                 VStack(spacing: 16) {
                     Image(systemName: "person.2")
                         .font(.system(size: 48))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("Not following anyone yet")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("This user isn't following anyone")
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
             } else {
                 List(following) { relation in
-                    NavigationLink(destination: UserDetailsView(userId: relation.user.userId)) {
+                    NavigationLink(destination: UserDetailsView(userId: relation.user.id)) {
                         HStack {
-                            // User avatar placeholder
-                            Circle()
-                                .fill(Color.sonexAmber)
-                                .frame(width: 44, height: 44)
-                                .overlay {
-                                    Text(relation.user.username.prefix(1).uppercased())
-                                        .font(.headline)
-                                        .foregroundStyle(.black)
-                                }
+                            AvatarView(user: relation.user, size: 44)
                             
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(relation.user.displayName ?? relation.user.username)
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                                 
                                 Text("@\(relation.user.username)")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             }
                             
                             Spacer()
@@ -867,7 +885,7 @@ struct UserFollowingOverlayView: View {
                 Button("Done") {
                     dismiss()
                 }
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
             }
         }
         .onAppear {
@@ -934,28 +952,28 @@ struct UserFollowersOverlayView: View {
     
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
             
             if isLoading {
                 VStack(spacing: 16) {
                     ProgressView()
-                        .tint(Color.sonexAmber)
+                        .tint(Color.sonexAccent)
                     Text("Loading followers...")
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                 }
             } else if let errorMessage = errorMessage {
                 VStack(spacing: 16) {
                     Image(systemName: "exclamationmark.triangle")
                         .font(.system(size: 48))
-                        .foregroundStyle(Color.red.opacity(0.6))
+                        .foregroundStyle(Color.sonexError.opacity(0.6))
                     
                     Text("Error loading followers")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text(errorMessage)
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
@@ -963,40 +981,32 @@ struct UserFollowersOverlayView: View {
                 VStack(spacing: 16) {
                     Image(systemName: "person.2")
                         .font(.system(size: 48))
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                     
                     Text("No followers yet")
                         .font(.headline)
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
                     
                     Text("This user has no followers")
                         .font(.body)
-                        .foregroundStyle(.white.opacity(0.6))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         .multilineTextAlignment(.center)
                 }
                 .padding()
             } else {
                 List(followers) { relation in
-                    NavigationLink(destination: UserDetailsView(userId: relation.user.userId)) {
+                    NavigationLink(destination: UserDetailsView(userId: relation.user.id)) {
                         HStack {
-                            // User avatar placeholder
-                            Circle()
-                                .fill(Color.sonexAmber)
-                                .frame(width: 44, height: 44)
-                                .overlay {
-                                    Text(relation.user.username.prefix(1).uppercased())
-                                        .font(.headline)
-                                        .foregroundStyle(.black)
-                                }
+                            AvatarView(user: relation.user, size: 44)
                             
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(relation.user.displayName ?? relation.user.username)
                                     .font(.headline)
-                                    .foregroundStyle(.white)
+                                    .foregroundStyle(Color.sonexMilk)
                                 
                                 Text("@\(relation.user.username)")
                                     .font(.caption)
-                                    .foregroundStyle(.white.opacity(0.6))
+                                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             }
                             
                             Spacer()
@@ -1017,7 +1027,7 @@ struct UserFollowersOverlayView: View {
                 Button("Done") {
                     dismiss()
                 }
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
             }
         }
         .onAppear {

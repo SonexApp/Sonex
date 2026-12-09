@@ -20,13 +20,15 @@ struct AuthView: View {
     @State private var isLoading = false
     @State private var errorMessage: String? = nil
     @State private var isSignUpMode = false
+    /// REQ-27: Terms of Service + Privacy Policy accepted before signing up.
+    @State private var acceptedTerms = false
     @State private var showProfileCreation = false
     @State private var profileCreationCompleted = false
     @State private var showEmailConfirmation = false
 
     var body: some View {
         ZStack {
-            Color.sonexCharcoal.ignoresSafeArea()
+            SonexBackdrop()
 
             VStack(spacing: 32) {
 
@@ -34,15 +36,15 @@ struct AuthView: View {
                 VStack(spacing: 6) {
                     Image(systemName: "wave.3.right.circle.fill")
                         .font(.system(size: 48))
-                        .foregroundStyle(Color.sonexAmber)
+                        .foregroundStyle(Color.sonexAccent)
 
                     Text("Sonex")
                         .font(.system(size: 34, weight: .semibold, design: .serif))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(Color.sonexMilk)
 
                     Text(isSignUpMode ? "Join the vinyl community" : "Vinyl cataloging and peer exchange")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.4))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.4))
                 }
                 .padding(.top, 60)
 
@@ -66,7 +68,7 @@ struct AuthView: View {
                             .overlay(alignment: .trailing) {
                                 if !confirmPassword.isEmpty {
                                     Image(systemName: passwordsMatch ? "checkmark.circle.fill" : "xmark.circle.fill")
-                                        .foregroundStyle(passwordsMatch ? .green : .red)
+                                        .foregroundStyle(passwordsMatch ? Color.sonexSuccess : Color.sonexError)
                                         .padding(.trailing, 14)
                                 }
                             }
@@ -74,11 +76,16 @@ struct AuthView: View {
                 }
                 .padding(.horizontal, 32)
 
+                if isSignUpMode {
+                    TermsConsentRow(isAccepted: $acceptedTerms)
+                        .padding(.horizontal, 32)
+                }
+
                 // Validation Messages
                 if isSignUpMode && !confirmPassword.isEmpty && !passwordsMatch {
                     Text("Passwords do not match")
                         .font(.caption)
-                        .foregroundStyle(Color.red.opacity(0.8))
+                        .foregroundStyle(Color.sonexError.opacity(0.8))
                         .padding(.horizontal, 32)
                 }
                 
@@ -86,7 +93,7 @@ struct AuthView: View {
                 if let errorMessage {
                     Text(errorMessage)
                         .font(.caption)
-                        .foregroundStyle(Color.red.opacity(0.8))
+                        .foregroundStyle(Color.sonexError.opacity(0.8))
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 32)
                 }
@@ -105,7 +112,7 @@ struct AuthView: View {
                     Group {
                         if isLoading {
                             ProgressView()
-                                .tint(.black)
+                                .tint(Color.sonexEspresso)
                         } else {
                             Text(isSignUpMode ? "Sign Up" : "Sign In")
                                 .font(.system(size: 16, weight: .semibold))
@@ -113,8 +120,8 @@ struct AuthView: View {
                     }
                     .frame(maxWidth: .infinity)
                     .frame(height: 50)
-                    .background(Color.sonexAmber)
-                    .foregroundStyle(.black)
+                    .background(Color.sonexAccent)
+                    .foregroundStyle(Color.sonexEspresso)
                     .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .padding(.horizontal, 32)
@@ -130,9 +137,9 @@ struct AuthView: View {
                 } label: {
                     HStack(spacing: 4) {
                         Text(isSignUpMode ? "Already have an account?" : "Don't have an account?")
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                         Text(isSignUpMode ? "Sign In" : "Sign Up")
-                            .foregroundStyle(Color.sonexAmber)
+                            .foregroundStyle(Color.sonexAccent)
                     }
                     .font(.system(size: 14, weight: .medium))
                 }
@@ -170,7 +177,7 @@ struct AuthView: View {
     
     private var isFormInvalid: Bool {
         if isSignUpMode {
-            return email.isEmpty || password.isEmpty || confirmPassword.isEmpty || !passwordsMatch
+            return email.isEmpty || password.isEmpty || confirmPassword.isEmpty || !passwordsMatch || !acceptedTerms
         } else {
             return email.isEmpty || password.isEmpty
         }
@@ -267,22 +274,6 @@ struct AuthView: View {
     }
 }
 
-// MARK: - Field style modifier
-
-private extension View {
-    func sonexFieldStyle() -> some View {
-        self
-            .padding(14)
-            .background(Color.sonexSurface)
-            .foregroundStyle(Color.white)
-            .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay {
-                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.5)
-            }
-    }
-}
-
 // MARK: - Email Confirmation View
 
 struct EmailConfirmationView: View {
@@ -292,7 +283,7 @@ struct EmailConfirmationView: View {
     var body: some View {
         NavigationView {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 VStack(spacing: 32) {
                     Spacer()
@@ -301,29 +292,29 @@ struct EmailConfirmationView: View {
                     VStack(spacing: 16) {
                         Image(systemName: "envelope.circle.fill")
                             .font(.system(size: 64))
-                            .foregroundStyle(Color.sonexAmber)
+                            .foregroundStyle(Color.sonexAccent)
                         
                         Text("Check your email")
                             .font(.title2)
                             .fontWeight(.semibold)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                     }
                     
                     // Message
                     VStack(spacing: 12) {
                         Text("We've sent a confirmation link to:")
                             .font(.body)
-                            .foregroundStyle(.white.opacity(0.8))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.8))
                             .multilineTextAlignment(.center)
                         
                         Text(email)
                             .font(.headline)
-                            .foregroundStyle(Color.sonexAmber)
+                            .foregroundStyle(Color.sonexAccent)
                             .multilineTextAlignment(.center)
                         
                         Text("Click the link in the email to verify your account and complete signup.")
                             .font(.body)
-                            .foregroundStyle(.white.opacity(0.6))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.6))
                             .multilineTextAlignment(.center)
                             .padding(.horizontal, 16)
                     }
@@ -338,8 +329,8 @@ struct EmailConfirmationView: View {
                             .font(.system(size: 16, weight: .semibold))
                             .frame(maxWidth: .infinity)
                             .frame(height: 50)
-                            .background(Color.sonexAmber)
-                            .foregroundStyle(.black)
+                            .background(Color.sonexAccent)
+                            .foregroundStyle(Color.sonexEspresso)
                             .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                     }
                     .padding(.horizontal, 32)
@@ -354,7 +345,7 @@ struct EmailConfirmationView: View {
                     Button("Done") {
                         onDismiss()
                     }
-                    .foregroundStyle(Color.sonexAmber)
+                    .foregroundStyle(Color.sonexAccent)
                 }
             }
         }

@@ -17,12 +17,11 @@ struct CrateSelectionView: View {
     @State private var isLoading = true
     @State private var dbManager = SonexDBManager.shared
     @Environment(\.dismiss) private var dismiss
-    @Environment(TabRouter.self) private var tabRouter
     
     var body: some View {
         NavigationStack {
             ZStack {
-                Color.sonexCharcoal.ignoresSafeArea()
+                SonexBackdrop()
                 
                 if isLoading {
                     loadingView
@@ -39,19 +38,14 @@ struct CrateSelectionView: View {
                     Button("Cancel") {
                         dismiss()
                     }
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 }
             }
         }
         .task {
             await loadCrates()
         }
-        .onAppear {
-            tabRouter.hideDock()
-        }
-        .onDisappear {
-            tabRouter.showDock()
-        }
+        .hidesDock()
     }
     
     // MARK: - Views
@@ -60,11 +54,11 @@ struct CrateSelectionView: View {
     private var loadingView: some View {
         VStack(spacing: 16) {
             ProgressView()
-                .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexAmber))
+                .progressViewStyle(CircularProgressViewStyle(tint: Color.sonexAccent))
                 .scaleEffect(1.5)
             Text("Loading crates…")
                 .font(.subheadline)
-                .foregroundStyle(.white.opacity(0.6))
+                .foregroundStyle(Color.sonexMilk.opacity(0.6))
         }
     }
     
@@ -73,14 +67,14 @@ struct CrateSelectionView: View {
         VStack(spacing: 24) {
             Image(systemName: "square.3.layers.3d")
                 .font(.system(size: 60))
-                .foregroundStyle(Color.sonexAmber)
+                .foregroundStyle(Color.sonexAccent)
             VStack(spacing: 8) {
                 Text("No Other Crates")
                     .font(.title2.weight(.semibold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Color.sonexMilk)
                 Text("Create more crates to organize your collection.")
                     .font(.subheadline)
-                    .foregroundStyle(.white.opacity(0.6))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.6))
                     .multilineTextAlignment(.center)
             }
         }

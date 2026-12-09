@@ -25,7 +25,7 @@ struct GradingView: View {
                         albumCoverPlaceholder
                     }
                     .frame(width: 80, height: 80)
-                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .clipShape(RoundedRectangle(cornerRadius: CoverStyle.cornerRadius))
                 } else {
                     albumCoverPlaceholder
                 }
@@ -37,7 +37,7 @@ struct GradingView: View {
                         Text("MEDIA")
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 2), spacing: 8) {
                             ForEach(VinylGrade.allCases, id: \.self) { grade in
@@ -56,7 +56,7 @@ struct GradingView: View {
                         Text("SLEEVE / COVER")
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 2), spacing: 8) {
                             ForEach(VinylGrade.allCases, id: \.self) { grade in
@@ -75,13 +75,13 @@ struct GradingView: View {
                         Text("NOTES (optional)")
                             .font(.caption)
                             .fontWeight(.medium)
-                            .foregroundStyle(.white.opacity(0.7))
+                            .foregroundStyle(Color.sonexMilk.opacity(0.7))
                         
                         TextField("e.g., light ring wear on sleeve, plays beautifully", text: $registrationData.gradeNotes, axis: .vertical)
                             .padding(.horizontal, 16)
                             .padding(.vertical, 12)
                             .background(Color.sonexSurface)
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Color.sonexMilk)
                             .clipShape(RoundedRectangle(cornerRadius: 8))
                             .lineLimit(3...6)
                     }
@@ -97,24 +97,24 @@ struct GradingView: View {
                 if let mediaGrade = registrationData.mediaGrade {
                     Text("Media: \(mediaGrade.displayName)")
                         .font(.caption)
-                        .foregroundStyle(.white.opacity(0.7))
+                        .foregroundStyle(Color.sonexMilk.opacity(0.7))
                 }
                 
                 Button(action: {
                     registrationData.nextStep()
                 }) {
-                    Text("Get Estimated Value")
+                    Text("Set Record Value")
                         .fontWeight(.semibold)
                         .frame(maxWidth: .infinity)
                         .frame(height: 50)
-                        .foregroundStyle(Color.sonexCharcoal)
-                        .background(Color.sonexAmber)
+                        .foregroundStyle(Color.sonexBackground)
+                        .background(Color.sonexAccent)
                         .clipShape(RoundedRectangle(cornerRadius: 12))
                 }
                 .disabled(!isFormValid)
             }
             .padding()
-            .background(Color.sonexCharcoal)
+            .background(Color.sonexBackground)
         }
     }
     
@@ -125,7 +125,7 @@ struct GradingView: View {
             .overlay {
                 Image(systemName: "music.note")
                     .font(.title3)
-                    .foregroundStyle(.white.opacity(0.5))
+                    .foregroundStyle(Color.sonexMilk.opacity(0.5))
             }
     }
     
@@ -153,13 +153,13 @@ struct GradeButton: View {
             }
             .frame(maxWidth: .infinity)
             .frame(height: 60)
-            .foregroundStyle(isSelected ? Color.sonexCharcoal : .white)
-            .background(isSelected ? Color.sonexAmber : Color.sonexSurface)
+            .foregroundStyle(isSelected ? Color.sonexBackground : Color.sonexMilk)
+            .background(isSelected ? Color.sonexAccent : Color.sonexSurface)
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .overlay(
                 RoundedRectangle(cornerRadius: 8)
                     .strokeBorder(
-                        isSelected ? Color.sonexAmber : Color.clear,
+                        isSelected ? Color.sonexAccent : Color.clear,
                         lineWidth: 2
                     )
             )
@@ -169,5 +169,5 @@ struct GradeButton: View {
 
 #Preview {
     GradingView(registrationData: VinylRegistrationData())
-        .background(Color.sonexCharcoal)
+        .background(Color.sonexBackground)
 }
